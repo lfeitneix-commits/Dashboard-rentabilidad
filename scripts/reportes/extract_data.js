@@ -572,6 +572,25 @@ const APP = context.__APP__;
         });
     }
   }
+  // Total agregado del EERR (anterior/actual) para cada cuenta que
+  // aparece en "proveedores" -- para que el Anexo pueda avisar si el
+  // desglose de un proveedor (Gastos Fijos Detalle o mayor contable) no
+  // reconcilia con el total real de la cuenta, igual que ya hace con las
+  // cuentas que vienen de "Top rubros" (ver real_totales_por_nombre/
+  // anexo_reales en build_report.py). Sin esto, un bug de agrupación en
+  // una cuenta que solo aparece acá (no en "Top rubros") no tenía forma
+  // de saltar solo -- pasó con "Servicios Contratados" en Octubre 2026
+  // (proveedorCanonico() duplicaba "1816 SAS"/"1816 DATA" por no
+  // reconocer sus reversas, y nadie lo detectó hasta que el usuario lo
+  // notó a mano).
+  const cuentasEerrTotales = {};
+  if (mesAnterior) {
+    [...new Set(proveedores.map(p => p.cuenta))].forEach(cuenta => {
+      const anterior = totalEnEerr(cuenta, mesAnterior);
+      const actual = totalEnEerr(cuenta, mesActual);
+      if (anterior !== null && actual !== null) cuentasEerrTotales[cuenta] = { anterior, actual };
+    });
+  }
 
   // Unit economics (cruza la Matriz -- comitentes y empleados por área --
   // con Facturación y Gastos Totales de mesActual). No reimplementa nada
@@ -1034,6 +1053,7 @@ const APP = context.__APP__;
     rubrosVariacion,
     rubrosVariacionPorArea,
     proveedores,
+    cuentasEerrTotales,
     gastosFijosDetalleCuentas,
     gastosLedgerDetalle,
     gastosLedgerDetalleAnterior,
