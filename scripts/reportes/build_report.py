@@ -941,6 +941,12 @@ def build(data, mes_label, out_path, bullets_extra=None):
     # se sacó). ──
     cuentas_detalle = data.get('gastosFijosDetalleCuentas') or {}
     ledger_detalle = data.get('gastosLedgerDetalle') or {}
+    # Total agregado del EERR (anterior, actual) por cuenta -- ver
+    # cuentasEerrTotales en extract_data.js. Se convierte a tupla acá (en
+    # vez de dejarlo como el dict {anterior,actual} que llega del JSON)
+    # porque más abajo se desarma con "real_ant, real_act = real", y
+    # desarmar un dict de 2 claves así da las CLAVES, no los valores.
+    cuentas_eerr_totales = {k: (v['anterior'], v['actual']) for k, v in (data.get('cuentasEerrTotales') or {}).items()}
     # Agrupado por proveedor/concepto (ya sumado por mes en
     # extract_data.js) -- lo que se muestra en el Anexo para una cuenta
     # "ledger"; ledger_detalle (movimiento por movimiento, sin agrupar)
@@ -991,6 +997,7 @@ def build(data, mes_label, out_path, bullets_extra=None):
     anexo_entries = []
     anexo_fuentes = {}
     anexo_reales = {}
+    anexo_reales_fuente = {}
     vistos_lower = set()
     for n in sorted(nombres_vistos):
         nl = n.strip().lower()
@@ -1006,15 +1013,24 @@ def build(data, mes_label, out_path, bullets_extra=None):
         if canon:
             vistos_lower.add(nl)
             anexo_fuentes.setdefault(canon, []).extend(fuentes_por_nombre[n])
-            # .get(), no [n]: una cuenta vista solo en "CUENTAS/PROVEEDORES
-            # CON MAYOR VARIACIÓN" (agregada arriba) no tiene un real
-            # anterior/actual en real_totales_por_nombre (esa tabla no es
-            # "Top rubros") -- anexo_reales queda en None para esa cuenta,
-            # y el chequeo de reconciliación más abajo ya sabe saltearse
-            # cuando no hay real con qué comparar.
+            # Una cuenta vista solo en "CUENTAS/PROVEEDORES CON MAYOR
+            # VARIACIÓN" (agregada arriba) no tiene un real en
+            # real_totales_por_nombre (esa tabla no es "Top rubros") -- se
+            # usa, en su lugar, el total agregado del EERR que extract_data.js
+            # ya calcula para esas cuentas (cuentasEerrTotales). Sin este
+            # fallback, el chequeo de reconciliación de abajo quedaba sin
+            # nada contra qué comparar para estas cuentas -- y así fue como
+            # un bug real de agrupación en "Servicios Contratados" (Octubre
+            # 2026, proveedorCanonico() duplicando "1816 SAS"/"1816 DATA")
+            # no saltó solo, dependió de que el usuario lo notara a mano.
             real = real_totales_por_nombre.get(n)
+            fuente_real = 'Top rubros'
+            if not real:
+                real = cuentas_eerr_totales.get(canon)
+                fuente_real = 'el EERR general'
             if real:
                 anexo_reales[canon] = real
+                anexo_reales_fuente[canon] = fuente_real
     anexo_entries.sort(key=lambda e: e[0])
     anexo_nombres = {e[0] for e in anexo_entries}
     nombre_style = ParagraphStyle('rubroNombre', fontName='DMSans', fontSize=9.5, textColor=GRAFITO)
@@ -1678,11 +1694,13 @@ def build(data, mes_label, out_path, bullets_extra=None):
                     tol_ant = max(1.0, abs(real_ant) * 0.02)
                     tol_act = max(1.0, abs(real_act) * 0.02)
                     if abs(real_ant - sum_ant) > tol_ant or abs(real_act - sum_act) > tol_act:
+                        fuente_txt = anexo_reales_fuente.get(nombre, 'Top rubros')
+                        fuente_txt = fuente_txt if fuente_txt == 'el EERR general' else f'"{fuente_txt}"'
                         story.append(Spacer(1, 2))
                         story.append(Paragraph(
                             f"Atención: este desglose es parcial, no reconcilia con el total real de la cuenta "
                             f"({data['mesAnterior']} {usd(real_ant)} / {data['mesActual']} {usd(real_act)}, según "
-                            f'"Top rubros").',
+                            f'{fuente_txt}).',
                             ParagraphStyle('anexoWarning', fontName='DMSans-Bold', fontSize=8, textColor=BORDEAUX),
                         ))
                 for tipo_fuente, area_fuente in anexo_fuentes.get(nombre, []):

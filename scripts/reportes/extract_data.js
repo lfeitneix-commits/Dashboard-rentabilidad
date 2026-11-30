@@ -572,6 +572,25 @@ const APP = context.__APP__;
         });
     }
   }
+  // Total agregado del EERR (anterior/actual) para cada cuenta que
+  // aparece en "proveedores" -- para que el Anexo pueda avisar si el
+  // desglose de un proveedor (Gastos Fijos Detalle o mayor contable) no
+  // reconcilia con el total real de la cuenta, igual que ya hace con las
+  // cuentas que vienen de "Top rubros" (ver real_totales_por_nombre/
+  // anexo_reales en build_report.py). Sin esto, un bug de agrupación en
+  // una cuenta que solo aparece acá (no en "Top rubros") no tenía forma
+  // de saltar solo -- pasó con "Servicios Contratados" en Octubre 2026
+  // (proveedorCanonico() duplicaba "1816 SAS"/"1816 DATA" por no
+  // reconocer sus reversas, y nadie lo detectó hasta que el usuario lo
+  // notó a mano).
+  const cuentasEerrTotales = {};
+  if (mesAnterior) {
+    [...new Set(proveedores.map(p => p.cuenta))].forEach(cuenta => {
+      const anterior = totalEnEerr(cuenta, mesAnterior);
+      const actual = totalEnEerr(cuenta, mesActual);
+      if (anterior !== null && actual !== null) cuentasEerrTotales[cuenta] = { anterior, actual };
+    });
+  }
 
   // Unit economics (cruza la Matriz -- comitentes y empleados por área --
   // con Facturación y Gastos Totales de mesActual). No reimplementa nada
@@ -816,7 +835,19 @@ const APP = context.__APP__;
   // por mes) contra sí mismo, igual que ya hace con los proveedores de
   // Gastos Fijos Detalle -- no 15 filas sueltas por 15 días distintos.
   function proveedorCanonico(concepto) {
-    const m = /^(COMPRAS|PAGOS)\s+(.+?)\s+\d{1,6}-\d{2,8}\b/i.exec(concepto);
+    let m = /^(COMPRAS|PAGOS)\s+(.+?)\s+\d{1,6}-\d{2,8}\b/i.exec(concepto);
+    // "COMPRAS <proveedor> 0" (sin número de comprobante real, solo un "0"
+    // suelto) -- es una reversa/corrección de una carga anterior a ese
+    // mismo proveedor (ej. Octubre 2026: "COMPRAS 1816 SAS 0" revierte el
+    // cargo de "COMPRAS 1816 SAS 2-4820 ..." que se había cargado mal;
+    // "COMPRAS TC: 1540 MARINA MULLER 0" revierte un cargo con comprobante
+    // mal tipeado, vuelto a cargar bien después). Sin este caso, la
+    // reversa no matcheaba el regex de arriba (no tiene "código-código")
+    // y quedaba como un "proveedor" aparte -- ej. "COMPRAS 1816 SAS 0" se
+    // mostraba como su propia fila en vez de netearse contra el cargo que
+    // corrige, duplicando visualmente el gasto de "1816 SAS"/"1816 DATA"
+    // en el Anexo (cada uno mostraba el monto SIN su reversa).
+    if (!m) m = /^(COMPRAS|PAGOS)\s+(.+?)\s+0$/i.exec(concepto);
     // "TC: NNNN <proveedor>" -- un mismo proveedor puede aparecer varias
     // veces en el mes con un número de comprobante "TC:" distinto cada vez
     // (ej. "COMPRAS TC: 1510 MARINA MULLER 2-71 07-2026", "...TC: 1520...",
@@ -1022,6 +1053,7 @@ const APP = context.__APP__;
     rubrosVariacion,
     rubrosVariacionPorArea,
     proveedores,
+    cuentasEerrTotales,
     gastosFijosDetalleCuentas,
     gastosLedgerDetalle,
     gastosLedgerDetalleAnterior,
