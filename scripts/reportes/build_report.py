@@ -1427,12 +1427,39 @@ def build(data, mes_label, out_path, bullets_extra=None):
                         [col_a, col_rest, col_rest, col_rest])
 
         with keep_together():
+            # Banca Privada + Cap N (solo acá, el reporte genérico -- NO en
+            # build_report_area.py, que no toca "unitEconomics" para esto):
+            # el equipo de Banca Privada es el mismo que atiende Capital N,
+            # así que "Facturación/Costo total por empleado" de esa área
+            # suma la facturación/gasto de Cap N a pedido del usuario --
+            # a diferencia de "Comitentes" (tabla de arriba), donde Cap N no
+            # tiene un equivalente real (sus clientes no son "cuentas
+            # abiertas" de Neix) y por eso se deja sin tocar.
+            def fact_empleado(a):
+                fact = a['facturacionMes']
+                if a['area'] == 'Banca Privada' and capn_actual:
+                    fact += capn_actual['ingresos']
+                return fact
+
+            def gasto_empleado(a):
+                gasto = a['gastoTotal']
+                if a['area'] == 'Banca Privada' and capn_actual:
+                    gasto += capn_actual['egresos']
+                return gasto
+
             rows = [[a['area'], num(a['empleados']) if a['empleados'] else '—',
-                     usd2(a['facturacionMes'] / a['empleados']) if a['empleados'] else '—',
-                     usd2(a['gastoTotal'] / a['empleados']) if a['empleados'] else '—']
+                     usd2(fact_empleado(a) / a['empleados']) if a['empleados'] else '—',
+                     usd2(gasto_empleado(a) / a['empleados']) if a['empleados'] else '—']
                     for a in ue['porArea']]
             plain_table(["Área", "Empleados", "Facturación / empleado", "Costo total / empleado"], rows,
                         [col_a, col_rest, col_rest, col_rest])
+            if capn_actual:
+                story.append(Spacer(1, 2))
+                story.append(Paragraph(
+                    "Banca Privada acá incluye Capital N (mismo equipo) -- Facturación y Costo total de esa fila "
+                    "suman la Facturación/Gastos de Cap N, aparte de los propios de Banca Privada.",
+                    styles['NotaChica'],
+                ))
 
         # ── Unit economics ACUMULADO DEL AÑO: mismo cruce que arriba, pero
         # sumando Facturación y Costo total de TODOS los meses cargados
