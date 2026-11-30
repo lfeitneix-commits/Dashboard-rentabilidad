@@ -733,10 +733,18 @@ const APP = context.__APP__;
   // misma comparación de dos meses que ya tienen las cuentas "providers"
   // en el Anexo, en vez de solo el detalle de mesActual sin nada con qué
   // compararlo.
+  // Copia propia del GASTOS_LEDGER_GID de index.html (no se importa de
+  // ahí -- este script corre fuera del navegador) -- hay que mantenerla a
+  // mano en sync con la de index.html cada vez que se agrega un mes
+  // nuevo. Se había agregado Octubre allá (PR #411) pero no acá: por eso
+  // "Servicios Contratados" (y cualquier otra cuenta de RUBRO_LEDGER_PREFIJOS)
+  // venía sin desglose por movimiento real en Octubre, cayendo al
+  // desglose más liviano de "Gastos Fijos Detalle" (solo proveedor+monto
+  // mensual, sin el detalle línea por línea del mayor contable).
   const GASTOS_LEDGER_GID = {
     Enero: '504407038', Febrero: '1383245355', Marzo: '460907963', Abril: '617795229',
     Mayo: '1112341850', Junio: '1053178830', Julio: '937435377', Agosto: '373585666',
-    Septiembre: '1998710674',
+    Septiembre: '1998710674', Octubre: '328576470',
   };
   async function ledgerDe(mes, mep) {
     const detalle = {};
