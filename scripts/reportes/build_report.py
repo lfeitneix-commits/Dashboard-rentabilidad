@@ -961,6 +961,17 @@ def build(data, mes_label, out_path, bullets_extra=None):
     for area, suben_area in area_blocks:
         for r in suben_area:
             fuentes_por_nombre.setdefault(r['nombre'], []).append(('area', area))
+    # "CUENTAS / PROVEEDORES CON MAYOR VARIACIÓN" (data['proveedores'], más
+    # abajo) es otra fuente de links de ida al Anexo, aparte de "Top
+    # rubros" -- antes esa tabla no linkeaba a nada. Acá se registra la
+    # CUENTA (no el proveedor -- el Anexo se indexa por cuenta) de cada
+    # fila de esa tabla como una fuente más, para que esa cuenta tenga su
+    # entrada en el Anexo aunque no haya aparecido en "Top rubros" este mes
+    # (ej. "Servicios Contratados"/"Donaciones" en Octubre 2026: subieron
+    # en la tabla de proveedores pero no en "Top rubros").
+    proveedores_top = (data.get('proveedores') or [])[:PROVEEDORES_TOP_N]
+    for cuenta_nombre in sorted({p['cuenta'] for p in proveedores_top if p.get('cuenta')}):
+        fuentes_por_nombre.setdefault(cuenta_nombre, []).append(('proveedores', None))
     # Total real de cada rubro (anterior/actual, ya calculado por
     # extract_data.js para "Top rubros") -- se usa más abajo para chequear
     # que el desglose del Anexo (sea 'ledger' o 'providers') reconcilie con
@@ -995,7 +1006,15 @@ def build(data, mes_label, out_path, bullets_extra=None):
         if canon:
             vistos_lower.add(nl)
             anexo_fuentes.setdefault(canon, []).extend(fuentes_por_nombre[n])
-            anexo_reales[canon] = real_totales_por_nombre[n]
+            # .get(), no [n]: una cuenta vista solo en "CUENTAS/PROVEEDORES
+            # CON MAYOR VARIACIÓN" (agregada arriba) no tiene un real
+            # anterior/actual en real_totales_por_nombre (esa tabla no es
+            # "Top rubros") -- anexo_reales queda en None para esa cuenta,
+            # y el chequeo de reconciliación más abajo ya sabe saltearse
+            # cuando no hay real con qué comparar.
+            real = real_totales_por_nombre.get(n)
+            if real:
+                anexo_reales[canon] = real
     anexo_entries.sort(key=lambda e: e[0])
     anexo_nombres = {e[0] for e in anexo_entries}
     nombre_style = ParagraphStyle('rubroNombre', fontName='DMSans', fontSize=9.5, textColor=GRAFITO)
@@ -1009,6 +1028,20 @@ def build(data, mes_label, out_path, bullets_extra=None):
             html = f'<a href="#{cuenta_slug(match)}" color="{AZUL_HEX}"><u>{nombre}</u></a>'
             return Paragraph(html, nombre_style)
         return Paragraph(nombre, nombre_style)
+
+    def proveedor_cell(p):
+        # Misma idea que nombre_cell, pero para "CUENTAS/PROVEEDORES CON
+        # MAYOR VARIACIÓN" -- ahí el texto de la fila es el PROVEEDOR
+        # (p['nombre']), no la cuenta, así que el match contra el Anexo se
+        # hace por p['cuenta'] (el Anexo se indexa por cuenta, no por
+        # proveedor) y el link usa ese destino, mostrando igual el nombre
+        # del proveedor.
+        cuenta = p.get('cuenta') or ''
+        match = ledger_por_nombre.get(cuenta.strip().lower()) or cuentas_por_nombre.get(cuenta.strip().lower())
+        if match and match in anexo_nombres:
+            html = f'<a href="#{cuenta_slug(match)}" color="{AZUL_HEX}"><u>{p["nombre"]}</u></a>'
+            return Paragraph(html, nombre_style)
+        return Paragraph(p['nombre'], nombre_style)
 
     # ── Top rubros que más subieron (rubros_suben calculado arriba) --
     # el Anchor('sec_top_rubros') es el destino del link de "volver" que
@@ -1050,11 +1083,12 @@ def build(data, mes_label, out_path, bullets_extra=None):
     # NOTAS_CUENTAS). Con 10 lugares entran las dos cosas. ──
     if data['proveedores']:
         with keep_together():
+            story.append(Anchor('sec_proveedores'))
             section_title("CUENTAS / PROVEEDORES CON MAYOR VARIACIÓN")
             rows = []
             for p in data['proveedores'][:PROVEEDORES_TOP_N]:
                 var = var_cell_sin_dato() if p.get('posibleFaltante') else var_cell(p['deltaPct'])
-                rows.append([p['nombre'], num(p['anterior']), num(p['actual']), var])
+                rows.append([proveedor_cell(p), num(p['anterior']), num(p['actual']), var])
             data_table(["Cuenta / Proveedor", data['mesAnterior'], data['mesActual'], "Variación"], rows,
                        [65 * mm, 26 * mm, 26 * mm, CONTENT_W - 65 * mm - 52 * mm], var_colidx=3)
             faltantes = [p for p in data['proveedores'][:PROVEEDORES_TOP_N] if p.get('posibleFaltante')]
@@ -1654,8 +1688,10 @@ def build(data, mes_label, out_path, bullets_extra=None):
                 for tipo_fuente, area_fuente in anexo_fuentes.get(nombre, []):
                     if tipo_fuente == 'general':
                         key, label = 'sec_top_rubros', 'Top rubros que más subieron'
-                    else:
+                    elif tipo_fuente == 'area':
                         key, label = f'sec_top_rubros_area_{slugify(area_fuente)}', f'Top rubros · {area_fuente}'
+                    else:
+                        key, label = 'sec_proveedores', 'Cuentas / Proveedores con mayor variación'
                     story.append(Paragraph(f'<a href="#{key}"><u>&#8593; Volver a "{label}"</u></a>', volver_style))
                     story.append(Spacer(1, 1))
 
