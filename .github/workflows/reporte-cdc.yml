@@ -2,8 +2,13 @@ name: Reporte Centro de Costos
  
 on:
   schedule:
-    - cron: "30 12 1 * *"   # día 1 de cada mes, 9:30 hora Argentina (UTC-3)
-  workflow_dispatch:        # botón para correrlo a mano desde la pestaña Actions
+    # Todos los días 1 a 7 de cada mes, 9:30 hora Argentina (UTC-3, sin
+    # horario de verano) -- un cron no puede "saber" de feriados, así que
+    # dispara estos 7 días y el propio script (ver feriados_ar.py) decide
+    # si HOY es de verdad el primer día hábil del mes y manda, o no hace
+    # nada y el cron vuelve a probar al día siguiente.
+    - cron: "30 12 1-7 * *"
+  workflow_dispatch:        # botón para correrlo a mano desde la pestaña Actions -- manda sin chequear el día
  
 jobs:
   enviar:

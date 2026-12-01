@@ -9,6 +9,8 @@ import smtplib
 from pathlib import Path
 from email.message import EmailMessage
 
+from feriados_ar import es_primer_dia_habil_del_mes
+
 REPO = Path(__file__).parent
 
 # ---------- LÍDERES POR ÁREA (completá nombre y mail) ----------
@@ -107,6 +109,14 @@ def armar_mail(lider, items):
 
 
 def main():
+    # Ver el mismo chequeo en enviar_reporte.py -- el cron de
+    # reporte-areas.yml dispara todos los días 1-7 de cada mes, y acá se
+    # filtra para que solo mande el primer día hábil real en Argentina
+    # (no feriados/fin de semana). Un disparo manual (workflow_dispatch)
+    # salta este chequeo.
+    if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and not es_primer_dia_habil_del_mes():
+        print("Hoy no es el primer día hábil del mes en Argentina (o no se pudo chequear) -- no se manda nada.")
+        return
     reportes = ultimos_por_area()
     por_mail = {}
     for area, (mes, pdf) in reportes.items():
