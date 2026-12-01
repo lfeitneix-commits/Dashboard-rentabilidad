@@ -107,7 +107,12 @@ const APP = context.__APP__;
     const tI = AREAS_.reduce((s, a) => s + d.agg[a].ingresos, 0);
     const tE = AREAS_.reduce((s, a) => s + d.agg[a].egresos, 0);
     const tR = AREAS_.reduce((s, a) => s + d.agg[a].resultado, 0);
-    return { ingresos: tI, egresos: tE, resultado: tR };
+    // gastosDirectos: suma de gastos_dir (sin prorrateo de indirectos) de
+    // las 4 áreas -- para Cost to Income en build_report.py, mismo cálculo
+    // que "totalDirectos" en renderAnalisis() del dashboard. Distinto de
+    // "egresos" (que sí incluye indirectos prorrateados).
+    const tD = AREAS_.reduce((s, a) => s + d.agg[a].gastos_dir, 0);
+    return { ingresos: tI, egresos: tE, resultado: tR, gastosDirectos: tD };
   };
   const kpiForArea = (mes, area) => {
     const d = ST.mesData[mes];
