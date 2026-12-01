@@ -71,7 +71,7 @@ let code = extractScript(indexPath);
 code += `
 this.__APP__ = {
   ST, AREAS, getAreaVal, getClasifRubrosRanking, loadData, loadGastosFijosDetalleLazy, parseNum,
-  BASE, SHEETS, parseCSV, getCapNAgg, calcFijosVariables, sueldosTotalDePeriodo,
+  BASE, SHEETS, parseCSV, getCapNAgg, calcFijosVariables, sueldosTotalDePeriodo, comisionesProductoresDePeriodo,
 };`;
 const context = vm.createContext(sandbox);
 vm.runInContext(code, context, { filename: 'index.html#script' });
@@ -1072,10 +1072,17 @@ const APP = context.__APP__;
     // las 4 áreas, mismo criterio que kpiTrendPorArea. Alimenta los ratios
     // (Costos Fijos/Fact., Sueldos/Fact., Cobertura de Fijos, Eficiencia) del
     // reporte por área (build_report_area.py).
+    // comisiones: Comisiones Productores del área en ese mes -- solo FAs
+    // lo usa hoy (build_report_area.py, ratios "Comisiones Productores /
+    // Facturación" y "Fijos / Ingresos Netos", mismo cálculo que ya
+    // existe en el dashboard para el líder de FAs, ver renderAnalisis()
+    // en index.html), pero se calcula para las 4 áreas por consistencia
+    // con fijos/sueldosTotal acá arriba (da 0 en las demás).
     ratiosTrendPorArea: Object.fromEntries(AREAS_.map(a => [a, mesesTrend.map(m => ({
       mes: m,
       fijos: APP.calcFijosVariables(m, a).fijos,
       sueldosTotal: APP.sueldosTotalDePeriodo(m, a),
+      comisiones: APP.comisionesProductoresDePeriodo(m, a),
     }))])),
     gastosTotalesActual: areaVals(mesActual, 'gastosTotalesRow'),
     gastosTotalesAnterior: mesAnterior ? areaVals(mesAnterior, 'gastosTotalesRow') : null,
