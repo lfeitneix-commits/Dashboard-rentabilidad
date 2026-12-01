@@ -13,7 +13,7 @@ from feriados_ar import es_primer_dia_habil_del_mes
 
 REPO = Path(__file__).parent
 
-PARA = ["lfeit@neix.com.ar"]
+PARA = ["eg@neix.com.ar,lm@neix.com.ar"]
 CC = [x for x in os.environ.get("MAIL_CC", "").split(",") if x]
 
 SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.office365.com")
