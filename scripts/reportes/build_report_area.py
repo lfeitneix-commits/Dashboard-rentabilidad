@@ -679,6 +679,28 @@ def build_area(data, area, mes_label, out_path):
                 ('LEFTPADDING', (0, 0), (-1, -1), 3), ('RIGHTPADDING', (0, 0), (-1, -1), 3), ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ]))
             story.append(fila2)
+            # ── Ratios pedidos puntualmente por la líder de FAs -- mismo
+            # cálculo y mismo criterio que renderAnalisis() en index.html
+            # (ST.role==='lideres' && ST.area==='FAs'): por ahora solo
+            # tienen sentido pedido/validado para esta área, no para las
+            # otras 3. "Comisiones Productores" sale de
+            # ratiosTrendPorArea[FAs] (ver extract_data.js), ya con
+            # areaOverride='FAs' igual que fijos/sueldosTotal de arriba. ──
+            if area == 'FAs':
+                comisiones_act = ratios_trend_area[-1].get('comisiones', 0)
+                ing_netos = actual['ingresos'] - comisiones_act
+                story.append(Spacer(1, 4))
+                com_pct = comisiones_act / actual['ingresos'] * 100
+                fij_ing_netos_txt = f"{fijos_area_act / ing_netos * 100:.1f}%" if ing_netos > 0 else "N/D"
+                fila3 = Table(
+                    [[info_card("Comisiones Productores / Facturación", f"{com_pct:.1f}%"),
+                      info_card("Fijos / Ingresos Netos", fij_ing_netos_txt)]],
+                    colWidths=[CONTENT_W / 2] * 2,
+                )
+                fila3.setStyle(TableStyle([
+                    ('LEFTPADDING', (0, 0), (-1, -1), 3), ('RIGHTPADDING', (0, 0), (-1, -1), 3), ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ]))
+                story.append(fila3)
 
     # ── Evolución últimos meses, en gráfico (Facturación/Gastos/Resultado) ──
     if len(trend) > 1:
