@@ -989,26 +989,42 @@ const APP = context.__APP__;
     };
     const sumAnt = sumar(itemsAnterior);
     const sumAct = sumar(itemsActual);
-    // Detalle del movimiento más grande (en valor absoluto) de mesActual
-    // para cada proveedor -- si hubo varias compras distintas al mismo
-    // proveedor este mes, se queda con la de mayor monto (la que más
-    // probablemente explica la variación), no con todas mezcladas.
+    // Detalle(s) de mesActual para cada proveedor -- si hubo más de una
+    // compra distinta al mismo proveedor este mes, se juntan los 2 textos
+    // libres más grandes (de mayor a menor monto), no solo el más grande:
+    // un proveedor con dos facturas reales en el mes (ej. Gimenez Ezequiel
+    // en Octubre 2026, que pagó el comprobante "09-2026" atrasado junto con
+    // el de "10-2026" -- dos líneas de $2.000.000 cada una en el mayor
+    // contable) necesita ver las DOS para que la variación se explique sola
+    // ("09-2026 y 10-2026"), no solo una de las dos como si la otra no
+    // hubiera existido. Tope en 2 (no todas): cuentas con muchos ítems
+    // recurrentes chicos en el mes (ej. "Telefonia e Internet", que puede
+    // traer 4 líneas sueltas del mismo proveedor) quedaban con un texto
+    // larguísimo e ilegible si se juntaban todas -- con 2 alcanza para el
+    // caso real que motivó esto (dos facturas comparables) sin volver
+    // ilegibles los demás.
     const detalleMax = {};
     (itemsActual || []).forEach(it => {
       const key = resolverKey(it);
       const detalle = it.nombreManual ? '' : detalleDeConcepto(it.concepto);
       if (!detalle) return;
       const abs = Math.abs(it.montoUSD);
-      if (!detalleMax[key] || abs > detalleMax[key].abs) detalleMax[key] = { abs, detalle };
+      if (!detalleMax[key]) detalleMax[key] = [];
+      detalleMax[key].push({ abs, detalle });
     });
     const nombres = new Set([...Object.keys(sumAnt), ...Object.keys(sumAct)]);
     return [...nombres]
-      .map(nombre => ({
-        nombre,
-        anterior: sumAnt[nombre] || 0,
-        actual: sumAct[nombre] || 0,
-        detalle: detalleMax[nombre] ? detalleMax[nombre].detalle : '',
-      }))
+      .map(nombre => {
+        const detalles = detalleMax[nombre]
+          ? [...new Set(detalleMax[nombre].sort((a, b) => b.abs - a.abs).map(d => d.detalle))].slice(0, 2)
+          : [];
+        return {
+          nombre,
+          anterior: sumAnt[nombre] || 0,
+          actual: sumAct[nombre] || 0,
+          detalle: detalles.join(' y '),
+        };
+      })
       .sort((a, b) => Math.abs(b.actual) - Math.abs(a.actual));
   }
   const cuentasLedger = new Set([...Object.keys(gastosLedgerDetalle), ...Object.keys(gastosLedgerDetalleAnterior)]);
