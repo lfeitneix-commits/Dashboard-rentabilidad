@@ -776,6 +776,27 @@ const APP = context.__APP__;
     Mayo: '1112341850', Junio: '1053178830', Julio: '937435377', Agosto: '373585666',
     Septiembre: '1998710674', Octubre: '328576470',
   };
+  // Override manual de proveedor para una línea puntual del mayor
+  // contable -- proveedorCanonico() (más abajo) asume que el concepto
+  // trae un código de comprobante tipo "N-NNNN" después del nombre real
+  // del proveedor, pero algunas cuentas usan ese mismo formato para una
+  // FECHA ("09-2026", "13-10") en vez de un código -- ahí el nombre que
+  // se extrae es genérico ("GASTOS DOLAR VISA", "PAGOS"), no dice de qué
+  // proveedor es. Visto en vivo: "Suscripciones Mesa" en Octubre 2026,
+  // 4 líneas de tarjeta en dólares que contabilidad confirmó por mail
+  // son OpenAI/Anthropic/GitHub -- sin ese mail no hay forma de saber
+  // cuál es cuál solo mirando el concepto (dos líneas del mismo asiento
+  // comparten el mismo texto de concepto pero son proveedores distintos).
+  // Clave: cuenta + mes + monto en ARS exacto de ESA línea (lo que cita
+  // contabilidad), no el texto del concepto -- evita reetiquetar de
+  // casualidad otra línea de otro mes que comparta concepto.
+  const PROVEEDOR_LEDGER_MANUAL = {
+    'Suscripciones Mesa|Octubre|1637100': 'OpenAI (ChatGPT) / Anthropic (Claude) -- Nicolás Olivares, Pablo Sánches, Ignacio Mendiberri',
+    'Suscripciones Mesa|Octubre|59670': 'GitHub',
+    'Suscripciones Mesa|Octubre|1872700': 'OpenAI (ChatGPT, 6 Pro + 1 suscripción)',
+    'Suscripciones Mesa|Octubre|135080': 'GitHub',
+  };
+
   async function ledgerDe(mes, mep) {
     const detalle = {};
     if (!mep) return detalle;
@@ -820,10 +841,12 @@ const APP = context.__APP__;
         const haber = parseNum(v[5]);
         const montoArs = debe + haber;
         if (montoArs !== 0) {
+          const nombreManual = PROVEEDOR_LEDGER_MANUAL[`${cuentaActual}|${mes}|${Math.round(montoArs)}`];
           detalle[cuentaActual].push({
             fecha: String(v[1] || '').trim(),
             concepto,
             montoUSD: montoArs / mep,
+            ...(nombreManual ? { nombreManual } : {}),
           });
         }
       });
@@ -881,10 +904,15 @@ const APP = context.__APP__;
     return m ? m[2].trim() : '';
   }
   function agruparPorProveedor(itemsAnterior, itemsActual, keyFn = proveedorCanonico) {
+    // it.nombreManual (ver PROVEEDOR_LEDGER_MANUAL) tiene prioridad sobre
+    // keyFn(concepto) -- un override cargado a mano para una línea
+    // puntual porque el concepto del mayor contable no identifica al
+    // proveedor real.
+    const resolverKey = it => it.nombreManual || keyFn(it.concepto);
     const sumar = items => {
       const m = {};
       (items || []).forEach(it => {
-        const key = keyFn(it.concepto);
+        const key = resolverKey(it);
         m[key] = (m[key] || 0) + it.montoUSD;
       });
       return m;
@@ -897,8 +925,8 @@ const APP = context.__APP__;
     // probablemente explica la variación), no con todas mezcladas.
     const detalleMax = {};
     (itemsActual || []).forEach(it => {
-      const key = keyFn(it.concepto);
-      const detalle = detalleDeConcepto(it.concepto);
+      const key = resolverKey(it);
+      const detalle = it.nombreManual ? '' : detalleDeConcepto(it.concepto);
       if (!detalle) return;
       const abs = Math.abs(it.montoUSD);
       if (!detalleMax[key] || abs > detalleMax[key].abs) detalleMax[key] = { abs, detalle };
