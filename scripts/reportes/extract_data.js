@@ -181,7 +181,19 @@ const APP = context.__APP__;
     return `incluye ${partes.join(' y ')} -- estacional, se repite todos los años`;
   }
   function notaParaCuenta(nombre) {
-    const estacionalRango = notaEstacionalRango(nombre, mesesTrend);
+    // [mesAnterior, mesActual] -- NO mesesTrend (todo el año cargado hasta
+    // ahora). Esto describe una comparación de UN SOLO período (el rubro
+    // que más subió ESTE mes vs. el anterior), no una racha de varios
+    // meses -- con mesesTrend, cualquier "Sueldos y CS <área>" que fuera
+    // el que más subió terminaba con la nota de aguinaldo/bono SIEMPRE que
+    // el año ya hubiera pasado por Junio/Julio/Diciembre/Enero en algún
+    // punto, sin importar si el mes que de verdad se compara acá tiene
+    // algo que ver (visto en vivo: "Sueldos y CS FAs" en Octubre con la
+    // nota de aguinaldo puesta, cuando el SAC no se paga en Octubre). La
+    // racha de varios meses (rubro_racha) SÍ usa el rango real de la
+    // racha -- ver la otra llamada a notaEstacionalRango, con
+    // serie.map(s => s.mes), no esta.
+    const estacionalRango = notaEstacionalRango(nombre, [mesAnterior, mesActual].filter(Boolean));
     if (estacionalRango) return { mes: mesActual, texto: estacionalRango };
     const porMes = NOTAS_CUENTAS[nombre];
     if (!porMes) return null;
@@ -245,7 +257,22 @@ const APP = context.__APP__;
       .sort((a, b) => b.deltaPct - a.deltaPct)
       .map(r => {
         const nota = notaParaCuenta(r.nombre);
-        const conNota = nota ? { ...r, notaManual: nota.texto, notaMes: nota.mes } : r;
+        // notaManualRacha: a diferencia de notaManual (acotado a
+        // [mesAnterior, mesActual], para el bullet de "el rubro que más
+        // subió ESTE mes"), esto SÍ mira todo mesesTrend -- lo usa
+        // rubro_racha() en Python para el bullet de "viene subiendo/
+        // bajando varios meses seguidos", donde si la racha misma
+        // atraviesa Junio/Julio/Diciembre/Enero (ej. "Sueldos y CS BC"
+        // bajando Jul→Oct, reflejo de revertir el bono de Julio) la nota
+        // estacional SÍ es relevante aunque mesAnterior/mesActual no lo
+        // sean. Mismo "nombre" (Sueldos y CS*), dos ventanas de meses
+        // distintas según qué bullet la vaya a usar.
+        const notaRacha = notaEstacionalRango(r.nombre, mesesTrend);
+        const conNota = {
+          ...r,
+          ...(nota ? { notaManual: nota.texto, notaMes: nota.mes } : {}),
+          ...(notaRacha ? { notaManualRacha: notaRacha } : {}),
+        };
         // Serie completa (todos los meses de mesesTrend, no solo
         // anterior/actual) -- para detectar una racha de VARIOS meses
         // subiendo o bajando seguidos, no solo el último cambio. Mismos
@@ -369,9 +396,26 @@ const APP = context.__APP__;
           // mano en NOTAS_CUENTAS para un rubro POR ÁREA (ej.
           // "Suscripciones Mesa") no se mostraba nunca en el bullet de
           // "Análisis del mes" ni en el Anexo del reporte de esa área.
-          const notaEst = notaEstacionalRango(nombre, mesesTrend);
+          // [mesAnterior, mesActual], NO mesesTrend -- esto compara UN
+          // SOLO período (este mes vs. el anterior), no una racha; con
+          // mesesTrend cualquier "Sueldos y CS <área>" que fuera el rubro
+          // que más subió terminaba con la nota de aguinaldo/bono sin
+          // importar el mes real (visto en vivo: "Sueldos y CS FAs" en
+          // Octubre con la nota puesta, cuando el SAC no se paga en
+          // Octubre). Mismo fix que notaParaCuenta() más arriba.
+          const notaEst = notaEstacionalRango(nombre, [mesAnterior, mesActual].filter(Boolean));
           const nota = notaEst ? { texto: notaEst } : notaParaCuenta(nombre);
-          const conNota = nota ? { notaManual: nota.texto } : {};
+          // notaManualRacha (mesesTrend completo) -- mismo criterio que la
+          // versión general de arriba: rubro_racha() en Python la usa para
+          // el bullet de "viene subiendo/bajando varios meses seguidos",
+          // donde si la racha atraviesa un mes estacional (aunque
+          // mesAnterior/mesActual no lo sean) la nota sigue siendo
+          // relevante.
+          const notaRacha = notaEstacionalRango(nombre, mesesTrend);
+          const conNota = {
+            ...(nota ? { notaManual: nota.texto } : {}),
+            ...(notaRacha ? { notaManualRacha: notaRacha } : {}),
+          };
           lista.push({ nombre, anterior, actual, deltaPct: (actual - anterior) / anterior * 100, ...historialRubroArea(area, nombre, actual), serie, ...conNota });
         }
       });
@@ -447,8 +491,23 @@ const APP = context.__APP__;
           ...capnMesesHistoriaFiltrados.map((mes, i) => ({ mes, monto: capnConceptosPorMesHistoria[i][nombre] || 0 })),
           { mes: mesActual, monto: actual },
         ];
-        const notaEst = notaEstacionalRango(nombre, serie.map(s => s.mes));
-        const conNota = notaEst ? { notaManual: notaEst } : {};
+        // notaManual acotado a [mesAnterior, mesActual] -- usado para el
+        // bullet de "el rubro que más subió ESTE mes" (y el de atípicos);
+        // notaManualRacha con serie completa -- usado por rubro_racha()
+        // en build_report_capn.py para el bullet de "viene subiendo/
+        // bajando varios meses seguidos", donde si la racha atraviesa un
+        // mes estacional la nota sigue siendo relevante aunque
+        // mesAnterior/mesActual no lo sean. Mismo criterio que
+        // rubrosVariacion/rubrosVariacionPorArea más arriba -- antes esto
+        // solo miraba la serie completa, así que un "Sueldos y CS" (ver
+        // CAPN_FIJOS) que fuera el que más subió en un mes sin nada que
+        // ver con aguinaldo/bono también se llevaba la nota de más.
+        const notaEst = notaEstacionalRango(nombre, [mesAnterior, mesActual].filter(Boolean));
+        const notaRacha = notaEstacionalRango(nombre, serie.map(s => s.mes));
+        const conNota = {
+          ...(notaEst ? { notaManual: notaEst } : {}),
+          ...(notaRacha ? { notaManualRacha: notaRacha } : {}),
+        };
         capnRubrosVariacion.push({ nombre, anterior, actual, deltaPct: (actual - anterior) / anterior * 100, ...historialCapN(nombre, actual), serie, ...conNota });
       }
     });

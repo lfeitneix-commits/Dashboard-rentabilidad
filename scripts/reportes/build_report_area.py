@@ -504,8 +504,14 @@ def build_area(data, area, mes_label, out_path):
         nombre = rubro['nombre']
         valores_txt = ' → '.join(num(v) for _, v in streak)
         texto = f"{nombre} viene {direccion} hace {len(streak) - 1} meses seguidos: {valores_txt}."
-        if rubro.get('notaManual'):
-            texto += f" {rubro['notaManual']}."
+        # notaManualRacha (ventana ancha, toda la racha) tiene prioridad
+        # sobre notaManual (acotado a mesAnterior/mesActual, pensado para
+        # el bullet de "el que más subió ESTE mes") -- una racha puede
+        # atravesar un mes estacional (ej. Julio, bono) aunque el último
+        # tramo mesAnterior→mesActual no lo toque.
+        nota = rubro.get('notaManualRacha') or rubro.get('notaManual')
+        if nota:
+            texto += f" {nota}."
         return nombre, texto
 
     def racha_resultado_negativo(trend_list, result_key):
