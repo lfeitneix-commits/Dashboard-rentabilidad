@@ -349,11 +349,15 @@ def build_capn(data, mes_label, out_path, estimado_mes_anterior=False):
     # pedido del usuario, para no dejar el reporte sin mandar. Esto NO se
     # detecta solo (a diferencia de "posible dato faltante" en el
     # consolidado, que sí tiene una señal propia en el Sheet): acá es una
-    # bandera explícita por mes, pasada a mano al generar. ──
+    # bandera explícita por mes, pasada a mano al generar. Sin "⚠" ni
+    # ningún otro glyph fuera de ASCII -- DMSans-Bold.ttf no lo tiene
+    # (sale como un tofu box), mismo problema ya documentado para VarCell
+    # (DMMono-Medium) en build_report.py: "Atención: ..." en texto plano,
+    # mismo patrón que ya usa esa advertencia de reconciliación acá. ──
     if estimado_mes_anterior:
         story.append(Spacer(1, 4))
         story.append(Paragraph(
-            f"⚠ Estimativo: todavía no estaban cargados los datos reales de {actual['mes']} en la hoja de "
+            f"Estimativo: todavía no estaban cargados los datos reales de {actual['mes']} en la hoja de "
             f"Capital N al momento de generar este reporte -- se usó {anterior['mes'] if anterior else 'el mes anterior'} "
             f"como estimación. Actualizar cuando la hoja tenga el dato real.",
             ParagraphStyle('capnEstimado', fontName='DMSans-Bold', fontSize=8.5, textColor=BORDEAUX),
