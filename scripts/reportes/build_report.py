@@ -362,6 +362,7 @@ def build(data, mes_label, out_path, bullets_extra=None):
             ('FONTNAME', (0, 0), (-1, 0), 'DMSans-Bold'),
             ('FONTSIZE', (0, 0), (-1, -1), 9.5),
             ('ALIGN', (1, 0), (-1, -1), 'RIGHT'),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, CREMA]),
             ('TOPPADDING', (0, 0), (-1, -1), 5.5),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 5.5),
@@ -1689,10 +1690,10 @@ def build(data, mes_label, out_path, bullets_extra=None):
                 if tipo == 'providers':
                     detalle_list = cuentas_detalle[nombre]
                     principales, resto_resumen = filas_a_mostrar(detalle_list)
-                    rows = [[p['nombre'], num(p['anterior']), num(p['actual'])] for p in principales]
+                    rows = [[Paragraph(p['nombre'], nombre_style), num(p['anterior']), num(p['actual'])] for p in principales]
                     if resto_resumen:
                         n_resto, resto_ant, resto_act = resto_resumen
-                        rows.append([f"+ {n_resto} proveedores más (menor variación)", num(resto_ant), num(resto_act)])
+                        rows.append([Paragraph(f"+ {n_resto} proveedores más (menor variación)", nombre_style), num(resto_ant), num(resto_act)])
                     plain_table(["Proveedor / Concepto", data['mesAnterior'], data['mesActual']], rows,
                                 [CONTENT_W - 64 * mm, 32 * mm, 32 * mm])
                 else:
@@ -1707,12 +1708,20 @@ def build(data, mes_label, out_path, bullets_extra=None):
                     # le alcanza con el proveedor para saber de qué se trata.
                     detalle_list = ledger_agrupado[nombre]
                     def nombre_con_detalle(p):
-                        return f"{p['nombre']} - {p['detalle']}" if p.get('detalle') else p['nombre']
+                        # Paragraph, no string plano: un nombre largo (ej. un
+                        # override manual de PROVEEDOR_LEDGER_MANUAL con
+                        # varios nombres de persona) necesita wrappear a más
+                        # de una línea -- un string plano en la celda SÍ lo
+                        # corta visualmente, pero la fila no crece para
+                        # acomodarlo y la 2da línea queda pisada por la fila
+                        # de abajo (visto en vivo en "Suscripciones Mesa").
+                        texto = f"{p['nombre']} - {p['detalle']}" if p.get('detalle') else p['nombre']
+                        return Paragraph(texto, nombre_style)
                     principales, resto_resumen = filas_a_mostrar(detalle_list)
                     rows = [[nombre_con_detalle(p), num(p['anterior']), num(p['actual'])] for p in principales]
                     if resto_resumen:
                         n_resto, resto_ant, resto_act = resto_resumen
-                        rows.append([f"+ {n_resto} proveedores más (menor variación)", num(resto_ant), num(resto_act)])
+                        rows.append([Paragraph(f"+ {n_resto} proveedores más (menor variación)", nombre_style), num(resto_ant), num(resto_act)])
                     story.append(Paragraph(
                         "Movimientos reales del mes, agrupados por proveedor/concepto (convertidos de ARS a "
                         "USD con el tipo de cambio de cada mes):",
