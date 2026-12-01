@@ -1467,17 +1467,35 @@ def build(data, mes_label, out_path, bullets_extra=None):
         # promedio de los meses cargados (varía mes a mes); "Empleados" es
         # fijo, se toma del mes más reciente -- mismo criterio que arriba. ──
         ue_trend_acum = data.get('unitEconomicsTrend') or []
+        # Cap N por mes -- para sumarlo al acumulado de Banca Privada (ver
+        # más abajo), mismo criterio que la tabla de Facturación/Costo por
+        # empleado de arriba: el equipo de Banca Privada es el mismo que
+        # atiende Cap N. Acá SÍ tiene sentido sumarlo en "Facturación
+        # acum."/"Costo acum." (son montos en USD) -- pero NO en las
+        # columnas por comitente (Cap N no tiene un equivalente real a
+        # "cuentas abiertas" de Neix), que quedan sin tocar.
+        capn_trend_por_mes = {m['mes']: m for m in (data.get('capn') or {}).get('trend') or []}
         if len(ue_trend_acum) > 1:
             acum_por_area = {}
             for a in ue['porArea']:
-                acum_por_area[a['area']] = {'facturacion': 0.0, 'gasto': 0.0, 'comitentes_suma': 0, 'comitentes_n': 0, 'empleados': a['empleados']}
+                acum_por_area[a['area']] = {'facturacion': 0.0, 'gasto': 0.0, 'capn_facturacion': 0.0, 'capn_gasto': 0.0,
+                                             'comitentes_suma': 0, 'comitentes_n': 0, 'empleados': a['empleados']}
             for m in ue_trend_acum:
+                capn_mes = capn_trend_por_mes.get(m['mes'])
                 for a in m['porArea']:
                     acc = acum_por_area.get(a['area'])
                     if not acc:
                         continue
+                    # "facturacion"/"gasto" quedan SIN Cap N a propósito --
+                    # son la base de "Fact./Costo por comitente" (comit_prom
+                    # más abajo), que no debe moverse. Cap N se guarda aparte
+                    # (capn_facturacion/capn_gasto) y solo se suma al armar
+                    # las columnas "... acum." de la tabla, no acá.
                     acc['facturacion'] += a['facturacionMes']
                     acc['gasto'] += a['gastoTotal']
+                    if a['area'] == 'Banca Privada' and capn_mes:
+                        acc['capn_facturacion'] += capn_mes['ingresos']
+                        acc['capn_gasto'] += capn_mes['egresos']
                     if a['comitentes']:
                         acc['comitentes_suma'] += a['comitentes']
                         acc['comitentes_n'] += 1
@@ -1499,8 +1517,8 @@ def build(data, mes_label, out_path, bullets_extra=None):
                     comit_prom = 0 if a['area'] == 'Mesa' else (acc['comitentes_suma'] / acc['comitentes_n'] if acc['comitentes_n'] else 0)
                     rows.append([
                         a['area'],
-                        usd(acc['facturacion']),
-                        usd(acc['gasto']),
+                        usd(acc['facturacion'] + acc['capn_facturacion']),
+                        usd(acc['gasto'] + acc['capn_gasto']),
                         usd2(acc['facturacion'] / comit_prom) if comit_prom else '—',
                         usd2(acc['gasto'] / comit_prom) if comit_prom else '—',
                     ])
@@ -1510,6 +1528,13 @@ def build(data, mes_label, out_path, bullets_extra=None):
                     ["Área", "Facturación acum.", "Costo acum.", "Fact. / comitente", "Costo / comitente"],
                     rows, [col_a2, col_rest2, col_rest2, col_rest2, col_rest2],
                 )
+                if capn_trend_por_mes:
+                    story.append(Spacer(1, 2))
+                    story.append(Paragraph(
+                        "Banca Privada acá incluye Capital N en \"Facturación acum.\" y \"Costo acum.\" (mismo equipo) "
+                        "-- no en \"Fact. / comitente\" ni \"Costo / comitente\", donde Cap N no tiene un equivalente real.",
+                        styles['NotaChica'],
+                    ))
 
     # ── Evolución Unit Economics: mismo criterio que "Evolución últimos
     # meses" (Facturación/Gastos/Resultado), pero por área y por comitente
