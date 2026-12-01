@@ -979,10 +979,22 @@ const APP = context.__APP__;
     // puntual porque el concepto del mayor contable no identifica al
     // proveedor real.
     const resolverKey = it => it.nombreManual || keyFn(it.concepto);
+    // La clave de agrupación se normaliza (minúsculas + sin acentos, mismo
+    // criterio que normSearch en index.html) -- sin esto, el mismo
+    // proveedor con distinto casing en dos líneas del mayor contable (ej.
+    // "non purpose loan int" en una línea y "NON PURPOSE LOAN INT" en otra,
+    // visto en vivo en Octubre 2026) quedaba partido en dos filas del
+    // Anexo en vez de sumarse en una sola. displayNames guarda el PRIMER
+    // casing real con el que se vio cada clave, para mostrar un nombre
+    // prolijo (no la clave normalizada en minúsculas) en el reporte.
+    const normClave = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const displayNames = {};
     const sumar = items => {
       const m = {};
       (items || []).forEach(it => {
-        const key = resolverKey(it);
+        const rawKey = resolverKey(it);
+        const key = normClave(rawKey);
+        if (!displayNames[key]) displayNames[key] = rawKey;
         m[key] = (m[key] || 0) + it.montoUSD;
       });
       return m;
@@ -1005,23 +1017,25 @@ const APP = context.__APP__;
     // ilegibles los demás.
     const detalleMax = {};
     (itemsActual || []).forEach(it => {
-      const key = resolverKey(it);
+      const rawKey = resolverKey(it);
+      const key = normClave(rawKey);
+      if (!displayNames[key]) displayNames[key] = rawKey;
       const detalle = it.nombreManual ? '' : detalleDeConcepto(it.concepto);
       if (!detalle) return;
       const abs = Math.abs(it.montoUSD);
       if (!detalleMax[key]) detalleMax[key] = [];
       detalleMax[key].push({ abs, detalle });
     });
-    const nombres = new Set([...Object.keys(sumAnt), ...Object.keys(sumAct)]);
-    return [...nombres]
-      .map(nombre => {
-        const detalles = detalleMax[nombre]
-          ? [...new Set(detalleMax[nombre].sort((a, b) => b.abs - a.abs).map(d => d.detalle))].slice(0, 2)
+    const claves = new Set([...Object.keys(sumAnt), ...Object.keys(sumAct)]);
+    return [...claves]
+      .map(key => {
+        const detalles = detalleMax[key]
+          ? [...new Set(detalleMax[key].sort((a, b) => b.abs - a.abs).map(d => d.detalle))].slice(0, 2)
           : [];
         return {
-          nombre,
-          anterior: sumAnt[nombre] || 0,
-          actual: sumAct[nombre] || 0,
+          nombre: displayNames[key] || key,
+          anterior: sumAnt[key] || 0,
+          actual: sumAct[key] || 0,
           detalle: detalles.join(' y '),
         };
       })

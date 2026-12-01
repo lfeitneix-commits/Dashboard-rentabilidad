@@ -345,16 +345,31 @@ def build_area(data, area, mes_label, out_path):
             d.add(Line(pad_l, y0, pad_l + plot_w, y0, strokeColor=MUTED, strokeWidth=0.75, strokeDashArray=[2, 2]))
         n = len(meses)
         step_x = plot_w / (n - 1) if n > 1 else 0
+        pts_dibujados = []
         for _label, color, vals in series:
             pts = []
             for i, v in enumerate(vals):
                 x = pad_l + i * step_x
                 y = pad_b + (v - vmin) / (vmax - vmin) * plot_h
                 pts.append((x, y))
+            # Si esta serie coincide pixel a pixel con una ya dibujada (ej.
+            # "Costos Fijos / Fact." y "Sueldos / Fact." en áreas donde el
+            # único costo fijo directo es el sueldo -- dan el mismo % todo
+            # el año, visto en vivo en FAs/BC/BP), la línea de arriba tapa
+            # completamente a la de abajo y el lector ni se entera de que
+            # hay 2 series. Con un trazo punteado en vez de sólido, ambas
+            # quedan visibles aunque se superpongan. Solo se activa en ese
+            # caso puntual -- el resto de los gráficos (que no coinciden)
+            # sigue con trazo sólido, sin cambios.
+            dash = [5, 3] if any(
+                len(prev) == len(pts) and all(abs(a[1] - b[1]) < 1.5 for a, b in zip(prev, pts))
+                for prev in pts_dibujados
+            ) else None
             for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
-                d.add(Line(x1, y1, x2, y2, strokeColor=color, strokeWidth=2))
+                d.add(Line(x1, y1, x2, y2, strokeColor=color, strokeWidth=2, strokeDashArray=dash))
             for x, y in pts:
                 d.add(Circle(x, y, 2.4, fillColor=color, strokeColor=colors.white, strokeWidth=0.8))
+            pts_dibujados.append(pts)
         for i, mesname in enumerate(meses):
             x = pad_l + i * step_x
             d.add(String(x, 0, mesname, fontName='DMSans', fontSize=7.5, fillColor=MUTED, textAnchor='middle'))
@@ -939,6 +954,21 @@ def build_area(data, area, mes_label, out_path):
             styles['NotaChica'],
         ))
         story.append(Spacer(1, 4))
+        # Mismo criterio que build_report.py: "Suscripciones Mesa" tiene
+        # nombres reales de proveedor confirmados por mail solo desde
+        # Octubre 2026 (ver PROVEEDOR_LEDGER_MANUAL en extract_data.js);
+        # meses anteriores siguen con el nombre genérico del concepto
+        # ("PAGOS", "GASTOS USD VISA"), que sin esta aclaración parece
+        # "se cancelaron 2 y aparecieron 3 nuevas" en vez de las mismas
+        # suscripciones recurrentes.
+        NOTAS_ANEXO_CUENTA = {
+            'Suscripciones Mesa': (
+                'Los nombres de proveedor (OpenAI, Anthropic, GitHub) están confirmados solo desde Octubre '
+                '2026 en adelante. Meses anteriores muestran el nombre genérico que se extrae del concepto '
+                'del mayor contable ("PAGOS", "GASTOS USD VISA") -- probablemente las mismas suscripciones '
+                'recurrentes, no proveedores distintos.'
+            ),
+        }
         MAX_FILAS_ANEXO = 10
 
         def filas_a_mostrar(detalle_list):
@@ -971,7 +1001,7 @@ def build_area(data, area, mes_label, out_path):
                     rows = [[Paragraph(p['nombre'], nombre_style), num(p['anterior']), num(p['actual'])] for p in principales]
                     if resto_resumen:
                         n_resto, resto_ant, resto_act = resto_resumen
-                        rows.append([Paragraph(f"+ {n_resto} proveedores más (menor variación)", nombre_style), num(resto_ant), num(resto_act)])
+                        rows.append([Paragraph(f"+ {n_resto} proveedor{'' if n_resto == 1 else 'es'} más (menor variación)", nombre_style), num(resto_ant), num(resto_act)])
                     plain_table(["Proveedor / Concepto", mes_ant_label, mes_act_label], rows,
                                 [CONTENT_W - 64 * mm, 32 * mm, 32 * mm])
                 else:
@@ -991,7 +1021,7 @@ def build_area(data, area, mes_label, out_path):
                     rows = [[nombre_con_detalle(p), num(p['anterior']), num(p['actual'])] for p in principales]
                     if resto_resumen:
                         n_resto, resto_ant, resto_act = resto_resumen
-                        rows.append([Paragraph(f"+ {n_resto} proveedores más (menor variación)", nombre_style), num(resto_ant), num(resto_act)])
+                        rows.append([Paragraph(f"+ {n_resto} proveedor{'' if n_resto == 1 else 'es'} más (menor variación)", nombre_style), num(resto_ant), num(resto_act)])
                     story.append(Paragraph(
                         "Movimientos reales del mes, agrupados por proveedor/concepto (convertidos de ARS a "
                         "USD con el tipo de cambio de cada mes):",
@@ -1021,6 +1051,9 @@ def build_area(data, area, mes_label, out_path):
                             "de la cuenta completa a nivel compañía, así que puede no coincidir.",
                             ParagraphStyle('anexoNotaArea', fontName='DMSans', fontSize=8, textColor=MUTED),
                         ))
+                if nombre in NOTAS_ANEXO_CUENTA:
+                    story.append(Spacer(1, 2))
+                    story.append(Paragraph(NOTAS_ANEXO_CUENTA[nombre], styles['NotaChica']))
                 story.append(Paragraph(
                     '<a href="#sec_top_rubros_directos"><u>&#8593; Volver a "Top rubros directos que más variaron"</u></a>',
                     styles['anexoVolver'],
