@@ -149,7 +149,10 @@ const APP = context.__APP__;
       Septiembre: 'incluye ajustes retroactivos de declaraciones juradas de facturas de meses anteriores (OSDE), no solo el gasto corriente del mes',
     },
     'Suscripciones Mesa': {
-      Octubre: 'son consumos en dólares de tarjetas corporativas de varios usuarios de Mesa -- OpenAI (ChatGPT)/Anthropic (Claude) y GitHub, proveedores del exterior sin factura local (invoices en la carpeta INVOICE SUSCRIP de Tarjetas de Crédito)',
+      // Corta a propósito -- el detalle completo (OpenAI/Anthropic/GitHub,
+      // con monto real de cada uno) ya se ve en el Anexo (ver
+      // PROVEEDOR_LEDGER_MANUAL más abajo), no hace falta repetirlo acá.
+      Octubre: 'consumos en dólares de tarjetas corporativas (ver desglose por proveedor en el Anexo)',
     },
   };
   // Nota ESTACIONAL (a diferencia de NOTAS_CUENTAS, no atada a un año
