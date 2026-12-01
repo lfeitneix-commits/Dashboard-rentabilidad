@@ -213,7 +213,7 @@ def build(data, mes_label, out_path, bullets_extra=None):
         # desglosar por proveedor ese mes). Mismo color que "0,0%" (MUTED,
         # ninguna variación real que mostrar), texto distinto para que no se
         # confunda con una baja real ni con un mes sin cambios.
-        html = f'<font color="{MUTED_HEX}">⚠ sin dato</font>'
+        html = f'<font color="{MUTED_HEX}">sin dato</font>'
         return Paragraph(html, styles['VarCell']), MUTED_TINT
 
     def var_cell(pct):
@@ -1118,12 +1118,23 @@ def build(data, mes_label, out_path, bullets_extra=None):
             if faltantes:
                 nombres = ', '.join(p['nombre'] for p in faltantes)
                 story.append(Paragraph(
-                    f"⚠ Posible dato faltante, no una baja real: {nombres} tenían gasto en {data['mesAnterior']} "
+                    f"Posible dato faltante, no una baja real: {nombres} tenían gasto en {data['mesAnterior']} "
                     f"y en \"Gastos Fijos - Proveedor x Mes\" la celda de {data['mesActual']} está sin cargar "
                     f"todavía (el gasto total del mes SÍ está en el EERR general -- falta el desglose de este "
                     f"proveedor puntual).",
                     styles['NotaChica'],
                 ))
+            # Nota manual (NOTAS_CUENTAS, ver extract_data.js) para una cuenta
+            # o proveedor de esta tabla -- antes se calculaba (notaManual) pero
+            # nunca se mostraba acá, solo si ese mismo nombre también aparecía
+            # en "Top rubros" (Análisis del mes). Un proveedor que solo vive en
+            # Gastos Fijos Detalle (ej. Gimenez Ezequiel, que no es un rubro de
+            # Clasificación de gastos) quedaba con la variación sin explicar.
+            con_nota = [p for p in data['proveedores'][:PROVEEDORES_TOP_N] if p.get('notaManual')]
+            if con_nota:
+                story.append(Spacer(1, 2))
+                for p in con_nota:
+                    story.append(Paragraph(f"{p['nombre']}: {p['notaManual']}.", styles['NotaChica']))
 
     # ── Facturación por área: siempre tabla con signo (nunca %, por si
     # alguna área da negativa -- ver docstring). ──

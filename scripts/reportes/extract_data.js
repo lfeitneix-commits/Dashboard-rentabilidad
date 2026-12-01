@@ -159,6 +159,9 @@ const APP = context.__APP__;
       // PROVEEDOR_LEDGER_MANUAL más abajo), no hace falta repetirlo acá.
       Octubre: 'consumos en dólares de tarjetas corporativas (ver desglose por proveedor en el Anexo)',
     },
+    'Gimenez Ezequiel': {
+      Octubre: 'incluye el pago de Septiembre y Octubre juntos (pago atrasado), no es un aumento real del honorario mensual',
+    },
   };
   // Nota ESTACIONAL (a diferencia de NOTAS_CUENTAS, no atada a un año
   // puntual) para "Sueldos y CS" -- en Junio y Diciembre se paga el
