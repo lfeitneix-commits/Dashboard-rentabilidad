@@ -9,6 +9,8 @@ import smtplib
 from pathlib import Path
 from email.message import EmailMessage
 
+from feriados_ar import es_primer_dia_habil_del_mes
+
 REPO = Path(__file__).parent
 
 PARA = ["lfeit@neix.com.ar"]
@@ -78,6 +80,17 @@ def armar_mail(mes, pdf):
 
 
 def main():
+    # El cron de reporte-cdc.yml dispara todos los días 1-7 de cada mes
+    # (no solo el día 1 calendario) porque no hay forma de que un cron
+    # "sepa" de feriados -- acá se chequea si HOY es de verdad el primer
+    # día hábil del mes en Argentina (fin de semana y feriados de
+    # date.nager.at, ver feriados_ar.py) y si no, no se manda nada; el
+    # cron vuelve a probar al día siguiente. Un disparo manual
+    # (workflow_dispatch, el botón de la pestaña Actions) salta este
+    # chequeo -- ahí se quiere mandar YA, sea el día que sea.
+    if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and not es_primer_dia_habil_del_mes():
+        print("Hoy no es el primer día hábil del mes en Argentina (o no se pudo chequear) -- no se manda nada.")
+        return
     mes, pdf = ultimo_reporte()
     print("Reporte encontrado:", mes, "→", pdf.relative_to(REPO))
     msg = armar_mail(mes, pdf)
