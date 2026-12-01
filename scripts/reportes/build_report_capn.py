@@ -271,16 +271,27 @@ def build_capn(data, mes_label, out_path, estimado_mes_anterior=False):
             d.add(Line(pad_l, y0, pad_l + plot_w, y0, strokeColor=MUTED, strokeWidth=0.75, strokeDashArray=[2, 2]))
         n = len(meses)
         step_x = plot_w / (n - 1) if n > 1 else 0
+        pts_dibujados = []
         for _label, color, vals in series:
             pts = []
             for i, v in enumerate(vals):
                 x = pad_l + i * step_x
                 y = pad_b + (v - vmin) / (vmax - vmin) * plot_h
                 pts.append((x, y))
+            # Si esta serie coincide pixel a pixel con una ya dibujada, la
+            # línea de arriba tapa completamente a la de abajo (mismo bug
+            # visto en vivo en los gráficos de ratios de FAs/BC/BP, ver
+            # build_report_area.py) -- con un trazo punteado en ese caso
+            # puntual, ambas quedan visibles aunque se superpongan.
+            dash = [5, 3] if any(
+                len(prev) == len(pts) and all(abs(a[1] - b[1]) < 1.5 for a, b in zip(prev, pts))
+                for prev in pts_dibujados
+            ) else None
             for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
-                d.add(Line(x1, y1, x2, y2, strokeColor=color, strokeWidth=2))
+                d.add(Line(x1, y1, x2, y2, strokeColor=color, strokeWidth=2, strokeDashArray=dash))
             for x, y in pts:
                 d.add(Circle(x, y, 2.4, fillColor=color, strokeColor=colors.white, strokeWidth=0.8))
+            pts_dibujados.append(pts)
         for i, mesname in enumerate(meses):
             x = pad_l + i * step_x
             d.add(String(x, 0, mesname, fontName='DMSans', fontSize=7.5, fillColor=MUTED, textAnchor='middle'))
