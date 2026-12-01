@@ -40,7 +40,7 @@ FIJOS_COLOR = colors.HexColor('#476785')  # mismo celeste que "Fijos" en el grá
 VARIABLES_COLOR = colors.HexColor('#9A8E7D')  # mismo tono que "Variables" en index.html
 
 
-def build_capn(data, mes_label, out_path):
+def build_capn(data, mes_label, out_path, estimado_mes_anterior=False):
     story = []
     styles = getSampleStyleSheet()
     styles.add(ParagraphStyle('KpiLabel', fontName='DMSans-Bold', fontSize=8, textColor=GRAFITO, alignment=TA_CENTER))
@@ -343,6 +343,22 @@ def build_capn(data, mes_label, out_path):
     story.append(Spacer(1, 4))
     story.append(kpis)
 
+    # ── Aviso manual (--estimado-mes-anterior): la hoja CAPITAL N todavía
+    # no tenía cargados los datos reales de este mes al momento de generar
+    # el reporte -- se usa el mes anterior como estimativo en su lugar, a
+    # pedido del usuario, para no dejar el reporte sin mandar. Esto NO se
+    # detecta solo (a diferencia de "posible dato faltante" en el
+    # consolidado, que sí tiene una señal propia en el Sheet): acá es una
+    # bandera explícita por mes, pasada a mano al generar. ──
+    if estimado_mes_anterior:
+        story.append(Spacer(1, 4))
+        story.append(Paragraph(
+            f"⚠ Estimativo: todavía no estaban cargados los datos reales de {actual['mes']} en la hoja de "
+            f"Capital N al momento de generar este reporte -- se usó {anterior['mes'] if anterior else 'el mes anterior'} "
+            f"como estimación. Actualizar cuando la hoja tenga el dato real.",
+            ParagraphStyle('capnEstimado', fontName='DMSans-Bold', fontSize=8.5, textColor=BORDEAUX),
+        ))
+
     # ── Resultado acumulado del año en curso ──
     if len(trend) > 1:
         resultado_acum = sum(m['resultado'] for m in trend)
@@ -615,11 +631,14 @@ if __name__ == '__main__':
     ap.add_argument('--out', default='reporte_capital_n.pdf')
     ap.add_argument('--mes-label', default=None, help='Ej. "Agosto 2026" -- si no se pasa, se arma de mesActual + --anio')
     ap.add_argument('--anio', default=None)
+    ap.add_argument('--estimado-mes-anterior', action='store_true',
+                     help='La hoja CAPITAL N todavía no tiene los datos reales de este mes -- avisa en el '
+                          'reporte que se usó el mes anterior como estimativo.')
     args = ap.parse_args()
 
     with open(args.data, encoding='utf-8') as f:
         data = json.load(f)
 
     mes_label = args.mes_label or (f"{data['mesActual']} {args.anio}" if args.anio else data['mesActual'])
-    build_capn(data, mes_label, args.out)
+    build_capn(data, mes_label, args.out, estimado_mes_anterior=args.estimado_mes_anterior)
     print(f"OK: {args.out}")
