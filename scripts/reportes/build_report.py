@@ -212,8 +212,11 @@ def build(data, mes_label, out_path, bullets_extra=None):
         # en Octubre 2026, con el gasto completo en el EERR general pero sin
         # desglosar por proveedor ese mes). Mismo color que "0,0%" (MUTED,
         # ninguna variación real que mostrar), texto distinto para que no se
-        # confunda con una baja real ni con un mes sin cambios.
-        html = f'<font color="{MUTED_HEX}">⚠ sin dato</font>'
+        # confunda con una baja real ni con un mes sin cambios. Sin "⚠":
+        # VarCell usa DMMono-Medium, que no tiene ese glyph (sale como un
+        # tofu box) -- visto en vivo, mismo problema que ya tenía el
+        # aviso de Capital N (ver build_report_capn.py).
+        html = f'<font color="{MUTED_HEX}">sin dato</font>'
         return Paragraph(html, styles['VarCell']), MUTED_TINT
 
     def var_cell(pct):
@@ -1111,7 +1114,10 @@ def build(data, mes_label, out_path, bullets_extra=None):
             if faltantes:
                 nombres = ', '.join(p['nombre'] for p in faltantes)
                 story.append(Paragraph(
-                    f"⚠ Posible dato faltante, no una baja real: {nombres} tenían gasto en {data['mesAnterior']} "
+                    # Sin "⚠": ni DMSans ni DMSans-Bold lo tienen (sale
+                    # como tofu box, visto en vivo) -- mismo problema que
+                    # var_cell_sin_dato() más arriba y el aviso de Capital N.
+                    f"Posible dato faltante, no una baja real: {nombres} tenían gasto en {data['mesAnterior']} "
                     f"y en \"Gastos Fijos - Proveedor x Mes\" la celda de {data['mesActual']} está sin cargar "
                     f"todavía (el gasto total del mes SÍ está en el EERR general -- falta el desglose de este "
                     f"proveedor puntual).",
