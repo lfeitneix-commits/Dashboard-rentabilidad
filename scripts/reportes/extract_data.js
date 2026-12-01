@@ -148,6 +148,9 @@ const APP = context.__APP__;
     'Adicional Obra Social': {
       Septiembre: 'incluye ajustes retroactivos de declaraciones juradas de facturas de meses anteriores (OSDE), no solo el gasto corriente del mes',
     },
+    'Suscripciones Mesa': {
+      Octubre: 'son consumos en dólares de tarjetas corporativas de varios usuarios de Mesa -- OpenAI (ChatGPT)/Anthropic (Claude) y GitHub, proveedores del exterior sin factura local (invoices en la carpeta INVOICE SUSCRIP de Tarjetas de Crédito)',
+    },
   };
   // Nota ESTACIONAL (a diferencia de NOTAS_CUENTAS, no atada a un año
   // puntual) para "Sueldos y CS" -- en Junio y Diciembre se paga el
@@ -356,8 +359,16 @@ const APP = context.__APP__;
             mes,
             monto: i < mesesHistoria.length ? (rankPorMesHistoriaPorArea[area][i][nombre] || 0) : actual,
           }));
+          // notaEstacionalRango (aguinaldo/bono) primero, NOTAS_CUENTAS
+          // (notaParaCuenta) como fallback -- mismo orden y misma fuente
+          // que ya usa rubrosVariacion (general) más arriba; antes acá
+          // solo se chequeaba la estacional, así que una nota cargada a
+          // mano en NOTAS_CUENTAS para un rubro POR ÁREA (ej.
+          // "Suscripciones Mesa") no se mostraba nunca en el bullet de
+          // "Análisis del mes" ni en el Anexo del reporte de esa área.
           const notaEst = notaEstacionalRango(nombre, mesesTrend);
-          const conNota = notaEst ? { notaManual: notaEst } : {};
+          const nota = notaEst ? { texto: notaEst } : notaParaCuenta(nombre);
+          const conNota = nota ? { notaManual: nota.texto } : {};
           lista.push({ nombre, anterior, actual, deltaPct: (actual - anterior) / anterior * 100, ...historialRubroArea(area, nombre, actual), serie, ...conNota });
         }
       });
