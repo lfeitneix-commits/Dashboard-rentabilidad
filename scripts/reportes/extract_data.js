@@ -1047,6 +1047,58 @@ const APP = context.__APP__;
     gastosLedgerAgrupado[cuenta] = agruparPorProveedor(gastosLedgerDetalleAnterior[cuenta], gastosLedgerDetalle[cuenta]);
   });
 
+  // ── "EERR" simple por área de staff (Back Office, IT, Administración,
+  // RRHH -- MKTG y Performance quedan afuera a pedido puntual del usuario,
+  // para un reporte impreso de una sola vez) -- gasto por rubro este mes,
+  // mes anterior y acumulado del año. Mismo mapeo rubro->cuenta que
+  // STAFF_SUFIJO_HIJO/STAFF_AREAS en index.html (ver "Áreas de Staff"),
+  // duplicado acá -- mismo criterio que otras constantes ya duplicadas
+  // entre extract_data.js e index.html (ej. GASTOS_LEDGER_GID). El
+  // desglose por proveedor de cada cuenta ya está en gastosLedgerAgrupado
+  // (de arriba), bajo el mismo nombre de cuenta (ej. "Serv. Contratados
+  // Back") -- no hace falta volver a calcularlo acá.
+  const STAFF_AREAS_REPORTE = ['Back Office', 'IT', 'Administración', 'RRHH'];
+  const STAFF_SUFIJO_HIJO_NODE = {
+    'Sueldos y CS Indirectos': { 'Back Office': 'Sueldos y CS Back', 'IT': 'Sueldos y CS IT', 'Administración': 'Sueldos y CS Adm', 'RRHH': 'Sueldos y CS RRHH' },
+    'Suscripciones Indirectas': { 'Back Office': 'Suscripciones Back', 'IT': 'Suscripciones IT', 'Administración': 'Suscripciones Adm', 'RRHH': 'Suscripciones RRHH' },
+    'Gastos de Hardware Indirectos': { 'Back Office': 'Gtos Hardw y Comp Back', 'IT': 'Gtos Hardw y Comp IT', 'Administración': 'Gtos Hardw y Comp Adm', 'RRHH': 'Gtos Hardw y Comp RRHH' },
+    'Servicios Contratados Indirectos': { 'Back Office': 'Serv. Contratados Back', 'IT': 'Serv. Contratados IT', 'Administración': 'Serv. Contratados Adm', 'RRHH': 'Serv. Contratados RRHH' },
+    'Gastos de Representación Indirectos': { 'Back Office': 'Gastos Representacion Back', 'IT': 'Gastos Representacion IT', 'Administración': 'Gastos Representacion Admin', 'RRHH': 'Gastos Representacion RRHH' },
+    'Viaticos y Movilidad': { 'Back Office': 'Viaticos y Mov. Back', 'IT': 'Viaticos y Mov. IT', 'Administración': 'Viaticos y Mov. Adm', 'RRHH': 'Viaticos y Mov. RRHH' },
+  };
+  const STAFF_RUBRO_LABEL_NODE = {
+    'Sueldos y CS Indirectos': 'Sueldos y CS',
+    'Suscripciones Indirectas': 'Suscripciones',
+    'Gastos de Hardware Indirectos': 'Gastos de Hardware',
+    'Servicios Contratados Indirectos': 'Servicios Contratados',
+    'Gastos de Representación Indirectos': 'Gastos de Representación',
+    'Viaticos y Movilidad': 'Viáticos y Movilidad',
+  };
+  const staffAreasReporte = {};
+  STAFF_AREAS_REPORTE.forEach(area => {
+    const rubros = Object.keys(STAFF_SUFIJO_HIJO_NODE).map(rubroKey => {
+      const childName = STAFF_SUFIJO_HIJO_NODE[rubroKey][area];
+      if (!childName) return null;
+      const actual = totalEnEerr(childName, mesActual) || 0;
+      const anterior = mesAnterior ? (totalEnEerr(childName, mesAnterior) || 0) : 0;
+      const acumulado = mesesTrend.reduce((s, m) => s + (totalEnEerr(childName, m) || 0), 0);
+      return {
+        nombre: STAFF_RUBRO_LABEL_NODE[rubroKey],
+        childName,
+        actual,
+        anterior,
+        deltaPct: anterior ? (actual - anterior) / anterior * 100 : null,
+        acumulado,
+      };
+    }).filter(Boolean);
+    staffAreasReporte[area] = {
+      rubros,
+      totalActual: rubros.reduce((s, r) => s + r.actual, 0),
+      totalAnterior: rubros.reduce((s, r) => s + r.anterior, 0),
+      totalAcumulado: rubros.reduce((s, r) => s + r.acumulado, 0),
+    };
+  });
+
   // Algunos rubros de "Clasificación de gastos" no tienen una cuenta
   // propia en el mayor contable -- están repartidos en una cuenta POR
   // ÁREA, y encima con sufijos que ni siquiera son consistentes de un mes
@@ -1204,6 +1256,7 @@ const APP = context.__APP__;
     gastosLedgerDetalle,
     gastosLedgerDetalleAnterior,
     gastosLedgerAgrupado,
+    staffAreasReporte,
     unitEconomics,
     unitEconomicsTrend,
     excepciones,
