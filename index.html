@@ -3323,7 +3323,7 @@ function buildGastosAreaTableHTML(){
       ${celdas.map(c=>montoCell(c.v)).join('')}
       <td class="r" style="font-weight:600">${tot?fmtD(tot):'—'}</td>
     </tr>`;
-    const filaExpandida=(hayDatos&&isOpen)?renderStaffRubroExpandido(rubroNombre,mesF,colspanTotal):'';
+    const filaExpandida=(hayDatos&&isOpen)?renderStaffRubroExpandido(rubroNombre,mesF,colspanTotal,celdas):'';
     return filaPrincipal+filaExpandida;
   }).join('');
   const granTotal=totalesPorStaff.reduce((s,v)=>s+v,0);
@@ -3509,6 +3509,26 @@ function rerenderGastosAreaWrap(){
   const wrap=document.getElementById('gastos-area-wrap');
   if(wrap) wrap.innerHTML=buildGastosAreaTableHTML();
 }
+// Algunos meses truncan nombres de cuenta largos en el mayor contable
+// (ej. "Gastos Representacion Back" aparece como "Gastos Representacion
+// B" -- visto en varios meses de 2026). Si el nombre completo no está
+// como clave exacta, se prueba si alguna clave real del mes es un
+// prefijo truncado -- pero solo se acepta cuando ese prefijo es ÚNICO
+// entre TODAS las cuentas conocidas (CHILD_TO_PARENT): si varias cuentas
+// reales truncan al mismo texto (ej. "Back"/"BC"/"BP" → "B"), no hay
+// forma de saber qué movimientos son de cuál, así que se trata como
+// "sin dato" en vez de arriesgar mezclar plata de otra área.
+function buscarCuentaTruncada(ledgerMes,childName){
+  if(ledgerMes[childName]) return ledgerMes[childName];
+  for(const key of Object.keys(ledgerMes)){
+    if(key.length<childName.length&&childName.startsWith(key)){
+      const candidatos=Object.keys(CHILD_TO_PARENT).filter(n=>n.startsWith(key));
+      if(candidatos.length===1&&candidatos[0]===childName) return ledgerMes[key];
+      return null;
+    }
+  }
+  return null;
+}
 // Cachea por mes (ST.staffMepCache/staffLedgerCache): hay hasta 6 rubros ×
 // 6 áreas de staff = 36 cuentas posibles, y re-pedir el mismo mes para
 // cada una sería re-fetchear y re-parsear el mayor contable entero 36
@@ -3521,7 +3541,7 @@ async function cargarProveedoresStaff(childName,mesF){
     const mep=ST.staffMepCache[m];
     if(mep==null) return null;
     if(!ST.staffLedgerCache[m]) ST.staffLedgerCache[m]=await mayorContableChatIA(m,mep);
-    return ST.staffLedgerCache[m][childName]||null;
+    return buscarCuentaTruncada(ST.staffLedgerCache[m],childName);
   }));
   const porProveedor={};
   porMes.forEach(movs=>(movs||[]).forEach(mv=>{
@@ -3586,7 +3606,7 @@ async function cargarProveedoresStaffRubro(rubroNombre,mesF){
 // fila de "Cargando…"/"Sin movimientos" (un único td); las filas de
 // proveedor repiten la misma estructura de columnas que la fila del
 // rubro (una celda por área + total), no un colspan.
-function renderStaffRubroExpandido(rubroNombre,mesF,colspan){
+function renderStaffRubroExpandido(rubroNombre,mesF,colspan,celdas){
   const cacheKey=rubroNombre+'||'+mesF;
   const cached=ST.staffRubroCache[cacheKey];
   if(cached===undefined){
@@ -3600,7 +3620,13 @@ function renderStaffRubroExpandido(rubroNombre,mesF,colspan){
     return `<tr class="row-child"><td class="indent" colspan="${colspan}" style="color:var(--muted)">Cargando…</td></tr>`;
   }
   if(!cached.length){
-    return `<tr class="row-child"><td class="indent" colspan="${colspan}" style="color:var(--muted)">Sin movimientos para este período.</td></tr>`;
+    // Esta fila solo se renderiza si el rubro tiene plata real en algún
+    // área (hayDatos) -- si acá no se encontró ni un proveedor, NO es que
+    // no haya gasto, es que el mayor contable de este mes no tiene una
+    // coincidencia usable para esa cuenta (nombre truncado de forma
+    // ambigua entre varias áreas, o cambió de nombre) -- el total de la
+    // fila de arriba sigue siendo correcto, viene del EERR.
+    return `<tr class="row-child"><td class="indent" colspan="${colspan}" style="color:var(--muted)">El total de arriba es correcto, pero no se pudo desglosar por proveedor este mes (el mayor contable no tiene una cuenta identificable para esta área/rubro).</td></tr>`;
   }
   const filas=cached.map(p=>{
     const cells=STAFF_AREAS.map(sa=>{
@@ -3613,6 +3639,23 @@ function renderStaffRubroExpandido(rubroNombre,mesF,colspan){
       <td class="r" style="font-weight:600">${fmtD(p.total)}</td>
     </tr>`;
   }).join('');
+  // Reconciliación por área: el desglose por proveedor viene de una
+  // fuente distinta (mayor contable) que el total de la fila de arriba
+  // (EERR) -- pueden no coincidir (cuenta truncada/ambigua ese mes, como
+  // en "Gastos Representacion Back" → "...B", ver buscarCuentaTruncada).
+  // En vez de dejar que la diferencia pase desapercibida, se avisa.
+  if(celdas){
+    const sumaPorArea=STAFF_AREAS.map(sa=>cached.reduce((s,p)=>s+(p.areas[sa]||0),0));
+    const areasSinReconciliar=STAFF_AREAS.filter((sa,i)=>{
+      const real=celdas[i]&&celdas[i].v||0;
+      const tol=Math.max(1,Math.abs(real)*0.02);
+      return Math.abs(real-sumaPorArea[i])>tol;
+    });
+    if(areasSinReconciliar.length){
+      const aviso=`Desglose parcial para ${areasSinReconciliar.join(', ')}: el mayor contable de este mes no tiene una cuenta identificable para esa área en este rubro (el total de arriba sí es correcto, viene del EERR).`;
+      return filas+`<tr class="row-child"><td class="indent" colspan="${colspan}" style="color:#AB1930;font-size:11px">${escHtml(aviso)}</td></tr>`;
+    }
+  }
   return filas;
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeAjusteModal();closeNotaModal();}});
