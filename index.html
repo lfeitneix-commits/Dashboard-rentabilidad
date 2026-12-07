@@ -3534,7 +3534,8 @@ function buscarCuentaTruncada(ledgerMes,childName){
 // cada una sería re-fetchear y re-parsear el mayor contable entero 36
 // veces en Consolidado (36 × 10 meses). Una vez cargado un mes, cualquier
 // otra cuenta de ese mismo mes reusa el mismo detalle ya parseado.
-async function cargarProveedoresStaff(childName,mesF){
+async function cargarProveedoresStaff(childName,mesF,keyFn){
+  keyFn=keyFn||proveedorCanonicoChatIA;
   const meses=mesF==='__consolidado__'?ST.meses:[mesF];
   const porMes=await Promise.all(meses.map(async m=>{
     if(!(m in ST.staffMepCache)) ST.staffMepCache[m]=await mepDeChatIA(m);
@@ -3545,7 +3546,7 @@ async function cargarProveedoresStaff(childName,mesF){
   }));
   const porProveedor={};
   porMes.forEach(movs=>(movs||[]).forEach(mv=>{
-    const prov=proveedorCanonicoChatIA(mv.concepto);
+    const prov=keyFn(mv.concepto);
     porProveedor[prov]=(porProveedor[prov]||0)+mv.montoUSD;
   }));
   return Object.entries(porProveedor)
@@ -3576,16 +3577,18 @@ function totalLedgerStaff(childName,mesF){
   }
   return undefined;
 }
-// Junta el desglose por proveedor de las 6 áreas de staff de un rubro en
-// una sola matriz proveedor × área -- un mismo proveedor puede facturarle
-// a más de un área (ej. Celeri Tecnolog a Back Office Y a IT), así que se
-// suma por proveedor real, no por área.
+// Junta el desglose por proveedor (o por concepto, ver
+// STAFF_RUBROS_POR_CONCEPTO) de las 6 áreas de staff de un rubro en una
+// sola matriz × área -- un mismo proveedor puede facturarle a más de un
+// área (ej. Celeri Tecnolog a Back Office Y a IT), así que se suma por
+// la clave real, no por área.
 async function cargarProveedoresStaffRubro(rubroNombre,mesF){
   const mapa=STAFF_SUFIJO_HIJO[rubroNombre]||{};
+  const keyFn=STAFF_RUBROS_POR_CONCEPTO.has(rubroNombre)?conceptoOProveedorChatIA:proveedorCanonicoChatIA;
   const porArea=await Promise.all(STAFF_AREAS.map(async sa=>{
     const childName=mapa[sa];
     if(!childName) return [sa,[]];
-    return [sa,await cargarProveedoresStaff(childName,mesF)];
+    return [sa,await cargarProveedoresStaff(childName,mesF,keyFn)];
   }));
   const porProveedor={};
   porArea.forEach(([sa,filas])=>{
@@ -6451,6 +6454,24 @@ function proveedorCanonicoChatIA(concepto){
   const mTC=/^TC:\s*\d+\s+(.+)$/i.exec(nombre);
   return mTC?mTC[1].trim():nombre;
 }
+// Texto libre cargado a mano sobre una compra puntual, después del
+// número de comprobante (ej. "Regalo Nacimiento" en "COMPRAS GOSSIP SA
+// 123-200 Regalo Nacimiento") -- mismo criterio que detalleDeConcepto en
+// extract_data.js.
+function detalleDeConceptoChatIA(concepto){
+  const m=/^(COMPRAS|PAGOS)\s+.+?\s+\d{1,6}-\d{2,8}\b\s*(.*)$/i.exec(concepto);
+  return m?m[2].trim():'';
+}
+// Para "Gastos de Representación": a pedido explícito, importa DE QUÉ es
+// el gasto (el regalo/evento puntual), no a quién se le pagó -- un mismo
+// proveedor (ej. una casa de regalos) factura cosas totalmente distintas
+// cada vez, así que agrupar por proveedor (como el resto de los rubros)
+// no dice nada útil acá. Se agrupa por el texto libre del comprobante,
+// con el proveedor como respaldo si esa compra puntual no tiene detalle.
+function conceptoOProveedorChatIA(concepto){
+  return detalleDeConceptoChatIA(concepto)||proveedorCanonicoChatIA(concepto);
+}
+const STAFF_RUBROS_POR_CONCEPTO=new Set(['Gastos de Representación Indirectos']);
 const NOTA_REPORTES_DISPONIBLES='Esto es la lista de reportes PDF que YA EXISTEN, generados de antemano (no datos para armar un resumen propio). "archivo" es la ruta del PDF publicado -- cuando el usuario pida "el reporte", "el PDF" o "mandame/pasame el informe" de un mes puntual, respondé con un link markdown [texto](archivo) a ESE archivo exacto (el mes más reciente de la lista si no especifica cuál), nunca generes un resumen armado con otras herramientas como si fuera el reporte.';
 async function ejecutarHerramientaChatIA(name,args){
   args=args||{};
