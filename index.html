@@ -3240,6 +3240,11 @@ const STAFF_RUBRO_LABEL={
   'Gastos de Representación Indirectos':'Gastos de Representación',
   'Viaticos y Movilidad':'Viáticos y Movilidad',
 };
+// "Sueldos y CS" no se despliega en esta tabla -- a diferencia de los
+// demás rubros, su desglose "por proveedor" en el mayor contable son
+// nombres de empleados (sueldos individuales), no proveedores reales --
+// no corresponde mostrar eso acá (a pedido explícito del usuario).
+const STAFF_RUBRO_SIN_DESPLEGABLE=new Set(['Sueldos y CS Indirectos']);
 function renderGastosArea(){
   document.getElementById('topbar-title').textContent='Centro de costos';
   const mes=ST.consolidado?'__consolidado__':(ST.currentMes||ST.meses[0]);
@@ -3309,7 +3314,7 @@ function buildGastosAreaTableHTML(){
       return {v};
     });
     const tot=celdas.reduce((s,c)=>s+(c.v||0),0);
-    const hayDatos=celdas.some(c=>c.v);
+    const hayDatos=celdas.some(c=>c.v)&&!STAFF_RUBRO_SIN_DESPLEGABLE.has(rubroNombre);
     const isOpen=ST.staffExpanded.has(rubroNombre);
     const onclickRow=hayDatos?` onclick="toggleStaffRubro('${escAttr(notaJsEsc(rubroNombre))}')"`:'';
     const toggleIcon=hayDatos?'<span class="toggle-icon">▶</span>':'<span class="toggle-icon" style="visibility:hidden">▶</span>';
