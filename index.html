@@ -3304,16 +3304,20 @@ function buildGastosAreaTableHTML(){
   const notaDe=childName=>notaAclaracion(childName)||notaHoja(childName);
   const escAttr=s=>String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
   const notaJsEsc=s=>String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/[\r\n]+/g,' ');
-  // Celda de monto: si hay nota para esa área, el número queda subrayado
-  // punteado y abre un popup con la nota completa al hacer click (mismo
-  // mecanismo que la columna "Notas" de EERR Neix -- un tooltip al hover
-  // no se ve en touch/celular).
-  const montoCellConNota=(v,nota)=>{
+  // Celda de monto: siempre clickeable (si tiene valor) para ver el
+  // desglose por proveedor de esa cuenta/mes -- ver abrirDesgloseStaff()
+  // más abajo. Si además hay una nota de "Aclaración de cuentas"/del mes,
+  // el número queda subrayado punteado (mismo cue visual que antes) y esa
+  // nota se muestra arriba del desglose, dentro del mismo modal, en vez
+  // de abrir un popup aparte solo de texto.
+  const montoCellConNota=(c)=>{
+    const {v,nota,rubroNombre,staffArea}=c;
     if(v==null) return `<td class="r" style="color:var(--muted)">—</td>`;
     const disp=v?fmtD(v):'—';
-    if(!v||!nota) return `<td class="r">${disp}</td>`;
-    const arg=escAttr(notaJsEsc(nota));
-    return `<td class="r"><span class="ajuste-link" onclick="event.stopPropagation();openNotaModal('${arg}')">${disp}</span></td>`;
+    if(!v) return `<td class="r">${disp}</td>`;
+    const onclickJs=`abrirDesgloseStaff('${notaJsEsc(rubroNombre)}','${notaJsEsc(staffArea)}','${notaJsEsc(nota||'')}')`;
+    const cls=nota?' class="ajuste-link"':'';
+    return `<td class="r"><span${cls} style="cursor:pointer" onclick="event.stopPropagation();${escAttr(onclickJs)}">${disp}</span></td>`;
   };
   const totalesPorStaff=STAFF_AREAS.map(()=>0);
   const bodyRows=Object.keys(STAFF_SUFIJO_HIJO).map(rubroNombre=>{
@@ -3324,12 +3328,12 @@ function buildGastosAreaTableHTML(){
       const childRow=findRow(d.annotated,childName);
       const v=childRow?rowTotal(childRow):0;
       totalesPorStaff[i]+=v;
-      return {v,nota:notaDe(childName)};
+      return {v,nota:notaDe(childName),rubroNombre,staffArea:sa};
     });
     const tot=celdas.reduce((s,c)=>s+(c.v||0),0);
     return `<tr>
       <td>${STAFF_RUBRO_LABEL[rubroNombre]}</td>
-      ${celdas.map(c=>montoCellConNota(c.v,c.nota)).join('')}
+      ${celdas.map(c=>montoCellConNota(c)).join('')}
       <td class="r" style="font-weight:600">${tot?fmtD(tot):'—'}</td>
     </tr>`;
   }).join('');
@@ -3488,7 +3492,86 @@ function openNotaModal(nota){
 function closeNotaModal(){
   document.getElementById('nota-modal-overlay')?.remove();
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeAjusteModal();closeNotaModal();}});
+// Desglose por proveedor de una celda de "Áreas de Staff" (rubro × área de
+// staff, ej. "Servicios Contratados" × "Back Office" -> cuenta real "Serv.
+// Contratados Back") -- a pedido: la tabla de arriba solo mostraba el monto
+// total de esa cuenta, sin forma de ver de qué proveedores se compone.
+// Mismo mayor contable y mismo criterio de agrupación por proveedor
+// (proveedorCanonicoChatIA) que ya usa la herramienta "obtener_mayor_
+// contable" del chat NEIA (ver ejecutarHerramientaChatIA) -- se reutilizan
+// esas mismas funciones en vez de duplicar el fetch/parseo acá.
+function abrirDesgloseStaff(rubroNombre,staffArea,nota){
+  const childName=(STAFF_SUFIJO_HIJO[rubroNombre]||{})[staffArea];
+  if(!childName) return;
+  const mesF=ST.consolidado?'__consolidado__':(ST.currentMes||ST.meses[0]);
+  const label=mesF==='__consolidado__'?'Consolidado':mesF;
+  openProveedoresStaffModal(`${STAFF_RUBRO_LABEL[rubroNombre]} · ${staffArea} · ${label}`,nota);
+  cargarProveedoresStaff(childName,mesF)
+    .then(filas=>renderProveedoresStaffBody(filas,nota))
+    .catch(()=>renderProveedoresStaffError(nota));
+}
+// Cachea por mes (ST.staffMepCache/staffLedgerCache): hay hasta 6 rubros ×
+// 6 áreas de staff = 36 celdas posibles, y re-pedir el mismo mes para cada
+// una sería re-fetchear y re-parsear el mayor contable entero 36 veces en
+// Consolidado (36 × 10 meses). Una vez cargado un mes, cualquier otra
+// celda de ese mismo mes reusa el mismo detalle ya parseado.
+async function cargarProveedoresStaff(childName,mesF){
+  const meses=mesF==='__consolidado__'?ST.meses:[mesF];
+  const porMes=await Promise.all(meses.map(async m=>{
+    if(!(m in ST.staffMepCache)) ST.staffMepCache[m]=await mepDeChatIA(m);
+    const mep=ST.staffMepCache[m];
+    if(mep==null) return null;
+    if(!ST.staffLedgerCache[m]) ST.staffLedgerCache[m]=await mayorContableChatIA(m,mep);
+    return ST.staffLedgerCache[m][childName]||null;
+  }));
+  const porProveedor={};
+  porMes.forEach(movs=>(movs||[]).forEach(mv=>{
+    const prov=proveedorCanonicoChatIA(mv.concepto);
+    porProveedor[prov]=(porProveedor[prov]||0)+mv.montoUSD;
+  }));
+  return Object.entries(porProveedor)
+    .map(([proveedor,total])=>({proveedor,total}))
+    .filter(f=>Math.abs(f.total)>0.5)
+    .sort((a,b)=>Math.abs(b.total)-Math.abs(a.total));
+}
+function openProveedoresStaffModal(titulo,nota){
+  const html=`<div id="prov-staff-modal-overlay" onclick="if(event.target===this)closeProveedoresStaffModal()" style="position:fixed;inset:0;z-index:1000;background:rgba(61,61,61,.55);display:flex;align-items:center;justify-content:center;padding:20px">
+    <div style="background:var(--surface);border-radius:12px;max-width:480px;width:100%;max-height:70vh;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.25)">
+      <div style="padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-shrink:0">
+        <div style="font-size:13px;font-weight:700;color:var(--grafito)">${escHtml(titulo)}</div>
+        <span onclick="closeProveedoresStaffModal()" style="cursor:pointer;font-size:20px;color:var(--muted);line-height:1;padding:2px 6px">×</span>
+      </div>
+      <div id="prov-staff-modal-body" style="overflow-y:auto;padding:16px 20px">
+        ${notaHtmlStaff(nota)}
+        <div style="text-align:center;color:var(--muted);font-size:12px;padding:20px">Cargando…</div>
+      </div>
+    </div>
+  </div>`;
+  closeProveedoresStaffModal();
+  document.body.insertAdjacentHTML('beforeend',html);
+}
+function closeProveedoresStaffModal(){
+  document.getElementById('prov-staff-modal-overlay')?.remove();
+}
+function notaHtmlStaff(nota){
+  return nota?`<div style="padding:10px 12px;margin-bottom:12px;background:var(--crema,#f7f5f2);border-radius:8px;font-size:12px;color:var(--grafito);line-height:1.4">${escHtml(nota)}</div>`:'';
+}
+function renderProveedoresStaffBody(filas,nota){
+  const body=document.getElementById('prov-staff-modal-body');
+  if(!body) return;
+  if(!filas.length){
+    body.innerHTML=`${notaHtmlStaff(nota)}<div style="text-align:center;color:var(--muted);font-size:12px;padding:20px">Sin movimientos para este período.</div>`;
+    return;
+  }
+  const rows=filas.map(f=>`<tr><td style="padding:5px 0;font-size:12px;color:var(--grafito)">${escHtml(f.proveedor)}</td><td class="r" style="padding:5px 0;font-size:12px;color:var(--grafito);white-space:nowrap">${fmtD(f.total)}</td></tr>`).join('');
+  body.innerHTML=`${notaHtmlStaff(nota)}<table style="width:100%;border-collapse:collapse">${rows}</table>`;
+}
+function renderProveedoresStaffError(nota){
+  const body=document.getElementById('prov-staff-modal-body');
+  if(!body) return;
+  body.innerHTML=`${notaHtmlStaff(nota)}<div style="text-align:center;color:var(--muted);font-size:12px;padding:20px">No se pudo cargar el detalle de proveedores.</div>`;
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeAjusteModal();closeNotaModal();closeProveedoresStaffModal();}});
 
 // En Consolidado se muestran todos los meses de la hoja (+ Total Semestre).
 // Con un mes puntual seleccionado, se muestra solo la columna de ese mes.
@@ -4450,7 +4533,7 @@ function drawCharts(tab){
 }
 
 // ── STATE & NAV ──────────────────────────────────────────────────
-const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
+const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
 
 // Oculta del menú lateral las pestañas que no estén en `permitidas`.
 // El rol 'full' nunca llama a esto (ve todo, sin filtrar).
