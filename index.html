@@ -3278,7 +3278,14 @@ function buildGastosAreaTableHTML(){
   // (toggle-icon ▶, mismo patrón que Gastos Fijos Detalle/Análisis de
   // Costos), que despliega las 6 áreas juntas en una matriz proveedor ×
   // área debajo de la fila. Ver toggleStaffRubro()/renderStaffRubroExpandido().
-  const montoCell=(v)=>v==null?`<td class="r" style="color:var(--muted)">—</td>`:`<td class="r">${v?fmtD(v):'—'}</td>`;
+  // v===null: el área no tiene este rubro (ej. Viáticos no existe para
+  // MKTG). v===undefined: todavía está cargando el fallback de mayor
+  // contable (ver más abajo). v===0 o número: dato real.
+  const montoCell=(v)=>{
+    if(v===null) return `<td class="r" style="color:var(--muted)">—</td>`;
+    if(v===undefined) return `<td class="r" style="color:var(--muted)">…</td>`;
+    return `<td class="r">${v?fmtD(v):'—'}</td>`;
+  };
   const totalesPorStaff=STAFF_AREAS.map(()=>0);
   const bodyRows=Object.keys(STAFF_SUFIJO_HIJO).map(rubroNombre=>{
     const mapa=STAFF_SUFIJO_HIJO[rubroNombre];
@@ -3286,8 +3293,19 @@ function buildGastosAreaTableHTML(){
       const childName=mapa[sa];
       if(!childName) return {v:null};
       const childRow=findRow(d.annotated,childName);
-      const v=childRow?rowTotal(childRow):0;
-      totalesPorStaff[i]+=v;
+      if(childRow){
+        const v=rowTotal(childRow);
+        totalesPorStaff[i]+=v;
+        return {v};
+      }
+      // Esta cuenta no tiene fila propia en el EERR anotado (la hoja la
+      // dejó como un monto único sin desglosar por área -- ver
+      // PARENTS_SIN_DESPLEGABLE más arriba, ej. "Gastos de Hardware
+      // Indirectos"). Igual que en los reportes impresos: cae a sumar
+      // directo del mayor contable, que sí tiene los movimientos reales
+      // de esta cuenta por área, aunque el EERR no los desglose más.
+      const v=totalLedgerStaff(childName,mesF);
+      totalesPorStaff[i]+=(v||0);
       return {v};
     });
     const tot=celdas.reduce((s,c)=>s+(c.v||0),0);
@@ -3509,6 +3527,29 @@ async function cargarProveedoresStaff(childName,mesF){
     .map(([proveedor,total])=>({proveedor,total}))
     .filter(f=>Math.abs(f.total)>0.5)
     .sort((a,b)=>Math.abs(b.total)-Math.abs(a.total));
+}
+// Total real (sumando mayor contable) de una cuenta que no tiene fila
+// propia en el EERR anotado -- ver uso en buildGastosAreaTableHTML(). Cache
+// sincrónico (ST.staffHardwareFallbackCache) + set de fetches en vuelo
+// (ST.staffHardwareFallbackPending) para no disparar el mismo fetch en
+// cada re-render mientras se espera la respuesta.
+function totalLedgerStaff(childName,mesF){
+  const key=childName+'||'+mesF;
+  const cached=ST.staffHardwareFallbackCache[key];
+  if(cached!==undefined) return cached;
+  if(!ST.staffHardwareFallbackPending.has(key)){
+    ST.staffHardwareFallbackPending.add(key);
+    cargarProveedoresStaff(childName,mesF).then(filas=>{
+      ST.staffHardwareFallbackCache[key]=filas.reduce((s,f)=>s+f.total,0);
+      ST.staffHardwareFallbackPending.delete(key);
+      rerenderGastosAreaWrap();
+    }).catch(()=>{
+      ST.staffHardwareFallbackCache[key]=0;
+      ST.staffHardwareFallbackPending.delete(key);
+      rerenderGastosAreaWrap();
+    });
+  }
+  return undefined;
 }
 // Junta el desglose por proveedor de las 6 áreas de staff de un rubro en
 // una sola matriz proveedor × área -- un mismo proveedor puede facturarle
@@ -4531,7 +4572,7 @@ function drawCharts(tab){
 }
 
 // ── STATE & NAV ──────────────────────────────────────────────────
-const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffExpanded:new Set(),staffRubroCache:{},expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
+const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffExpanded:new Set(),staffRubroCache:{},staffHardwareFallbackCache:{},staffHardwareFallbackPending:new Set(),expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
 
 // Oculta del menú lateral las pestañas que no estén en `permitidas`.
 // El rol 'full' nunca llama a esto (ve todo, sin filtrar).
