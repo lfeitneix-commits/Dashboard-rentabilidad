@@ -3309,7 +3309,7 @@ function buildGastosAreaTableHTML(){
       // Indirectos"). Igual que en los reportes impresos: cae a sumar
       // directo del mayor contable, que sí tiene los movimientos reales
       // de esta cuenta por área, aunque el EERR no los desglose más.
-      const v=totalLedgerStaff(childName,mesF);
+      const v=totalLedgerStaff(childName,mesF,sa);
       totalesPorStaff[i]+=(v||0);
       return {v};
     });
@@ -3509,23 +3509,43 @@ function rerenderGastosAreaWrap(){
   const wrap=document.getElementById('gastos-area-wrap');
   if(wrap) wrap.innerHTML=buildGastosAreaTableHTML();
 }
+// El código contable de cada cuenta (ver mayorContableChatIA/
+// ST.staffCodigoPorCuenta) termina siempre en el mismo sufijo de 2
+// dígitos para una misma área, sea cual sea la familia de cuenta --
+// confirmado cruzando varias familias en varios meses (ej. "Suscripciones
+// Back"=...05, "Serv. Contratados Back"=...05, "Gtos Hardw y Comp
+// Back"=...05; "...MKTG"=...09 en esas mismas 3 familias). Sirve para
+// desambiguar un nombre truncado por código cuando el nombre solo no
+// alcanza (ver buscarCuentaTruncada).
+const STAFF_SUFIJO_CODIGO={'Back Office':'05','IT':'06','Administración':'07','RRHH':'08','MKTG':'09'};
 // Algunos meses truncan nombres de cuenta largos en el mayor contable
 // (ej. "Gastos Representacion Back" aparece como "Gastos Representacion
 // B" -- visto en varios meses de 2026). Si el nombre completo no está
-// como clave exacta, se prueba si alguna clave real del mes es un
-// prefijo truncado -- pero solo se acepta cuando ese prefijo es ÚNICO
-// entre TODAS las cuentas conocidas (CHILD_TO_PARENT): si varias cuentas
-// reales truncan al mismo texto (ej. "Back"/"BC"/"BP" → "B"), no hay
-// forma de saber qué movimientos son de cuál, así que se trata como
-// "sin dato" en vez de arriesgar mezclar plata de otra área.
-function buscarCuentaTruncada(ledgerMes,childName){
+// como clave exacta, se prueba:
+// 1) si el código contable de la cuenta truncada termina en el sufijo
+//    esperado para esta área (STAFF_SUFIJO_CODIGO) -- el código no se
+//    trunca nunca, así que esto desambigua incluso un nombre repetido
+//    entre varias áreas (ej. "Back"/"BC"/"BP" truncan igual a "B", pero
+//    sus códigos terminan distinto).
+// 2) si no hay código disponible ese mes, si el prefijo truncado es
+//    ÚNICO entre TODAS las cuentas conocidas (CHILD_TO_PARENT) -- si
+//    varias cuentas reales truncan al mismo texto, no hay forma de saber
+//    qué movimientos son de cuál, así que se trata como "sin dato" en
+//    vez de arriesgar mezclar plata de otra área.
+function buscarCuentaTruncada(ledgerMes,childName,mes,areaEsperada){
   if(ledgerMes[childName]) return ledgerMes[childName];
+  const sufijoEsperado=areaEsperada&&STAFF_SUFIJO_CODIGO[areaEsperada];
+  const codigos=(mes&&ST.staffCodigoPorCuenta[mes])||{};
   for(const key of Object.keys(ledgerMes)){
-    if(key.length<childName.length&&childName.startsWith(key)){
-      const candidatos=Object.keys(CHILD_TO_PARENT).filter(n=>n.startsWith(key));
-      if(candidatos.length===1&&candidatos[0]===childName) return ledgerMes[key];
-      return null;
-    }
+    // "key" puede venir desambiguado como "Nombre #código" (ver
+    // mayorContableChatIA) cuando dos cuentas reales distintas truncaron
+    // al mismo nombre -- se compara el prefijo contra el nombre SIN ese
+    // sufijo, pero se sigue indexando con la clave completa.
+    const keyBase=key.replace(/ #[\d.]+$/,'');
+    if(keyBase.length>=childName.length||!childName.startsWith(keyBase)) continue;
+    if(sufijoEsperado&&codigos[key]&&codigos[key].endsWith('.'+sufijoEsperado)) return ledgerMes[key];
+    const candidatos=Object.keys(CHILD_TO_PARENT).filter(n=>n.startsWith(keyBase));
+    if(candidatos.length===1&&candidatos[0]===childName) return ledgerMes[key];
   }
   return null;
 }
@@ -3534,7 +3554,7 @@ function buscarCuentaTruncada(ledgerMes,childName){
 // cada una sería re-fetchear y re-parsear el mayor contable entero 36
 // veces en Consolidado (36 × 10 meses). Una vez cargado un mes, cualquier
 // otra cuenta de ese mismo mes reusa el mismo detalle ya parseado.
-async function cargarProveedoresStaff(childName,mesF,keyFn){
+async function cargarProveedoresStaff(childName,mesF,keyFn,areaEsperada){
   keyFn=keyFn||proveedorCanonicoChatIA;
   const meses=mesF==='__consolidado__'?ST.meses:[mesF];
   const porMes=await Promise.all(meses.map(async m=>{
@@ -3542,7 +3562,7 @@ async function cargarProveedoresStaff(childName,mesF,keyFn){
     const mep=ST.staffMepCache[m];
     if(mep==null) return null;
     if(!ST.staffLedgerCache[m]) ST.staffLedgerCache[m]=await mayorContableChatIA(m,mep);
-    return buscarCuentaTruncada(ST.staffLedgerCache[m],childName);
+    return buscarCuentaTruncada(ST.staffLedgerCache[m],childName,m,areaEsperada);
   }));
   const porProveedor={};
   porMes.forEach(movs=>(movs||[]).forEach(mv=>{
@@ -3559,13 +3579,13 @@ async function cargarProveedoresStaff(childName,mesF,keyFn){
 // sincrónico (ST.staffHardwareFallbackCache) + set de fetches en vuelo
 // (ST.staffHardwareFallbackPending) para no disparar el mismo fetch en
 // cada re-render mientras se espera la respuesta.
-function totalLedgerStaff(childName,mesF){
+function totalLedgerStaff(childName,mesF,areaEsperada){
   const key=childName+'||'+mesF;
   const cached=ST.staffHardwareFallbackCache[key];
   if(cached!==undefined) return cached;
   if(!ST.staffHardwareFallbackPending.has(key)){
     ST.staffHardwareFallbackPending.add(key);
-    cargarProveedoresStaff(childName,mesF).then(filas=>{
+    cargarProveedoresStaff(childName,mesF,null,areaEsperada).then(filas=>{
       ST.staffHardwareFallbackCache[key]=filas.reduce((s,f)=>s+f.total,0);
       ST.staffHardwareFallbackPending.delete(key);
       rerenderGastosAreaWrap();
@@ -3588,7 +3608,7 @@ async function cargarProveedoresStaffRubro(rubroNombre,mesF){
   const porArea=await Promise.all(STAFF_AREAS.map(async sa=>{
     const childName=mapa[sa];
     if(!childName) return [sa,[]];
-    return [sa,await cargarProveedoresStaff(childName,mesF,keyFn)];
+    return [sa,await cargarProveedoresStaff(childName,mesF,keyFn,sa)];
   }));
   const porProveedor={};
   porArea.forEach(([sa,filas])=>{
@@ -4623,7 +4643,7 @@ function drawCharts(tab){
 }
 
 // ── STATE & NAV ──────────────────────────────────────────────────
-const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffExpanded:new Set(),staffRubroCache:{},staffHardwareFallbackCache:{},staffHardwareFallbackPending:new Set(),expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
+const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffCodigoPorCuenta:{},staffExpanded:new Set(),staffRubroCache:{},staffHardwareFallbackCache:{},staffHardwareFallbackPending:new Set(),expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
 
 // Oculta del menú lateral las pestañas que no estén en `permitidas`.
 // El rol 'full' nunca llama a esto (ve todo, sin filtrar).
@@ -6398,6 +6418,20 @@ async function mayorContableChatIA(mes,mep){
   const detalle={};
   const ledgerGid=GASTOS_LEDGER_GID[mes];
   if(!ledgerGid) return detalle;
+  // Efecto secundario (no cambia lo que devuelve esta función, para no
+  // tocar a sus otros llamadores): guarda el código contable real de cada
+  // cuenta vista este mes (ej. "4.2.3.53.05"), truncada o no -- lo usa
+  // buscarCuentaTruncada() para desambiguar cuentas cuyo NOMBRE quedó
+  // truncado de forma ambigua (ver STAFF_SUFIJO_CODIGO más abajo).
+  const codigos={};
+  // Nombre truncado (sin desambiguar) -> código de la PRIMERA cuenta
+  // vista con ese nombre este mes -- si aparece el mismo nombre truncado
+  // de nuevo con un código DISTINTO (ej. BC=...02 y BP=...04 truncan
+  // igual a "Gastos Representacion B"), son cuentas reales distintas y
+  // NO se pueden sumar en el mismo balde (se perdería la separación por
+  // área) -- esa segunda cuenta se guarda aparte, con el código en la
+  // clave, para no mezclar sus movimientos con los de la primera.
+  const codigoDeNombre={};
   try{
     const res=await fetch(BASE+ledgerGid);
     const text=await res.text();
@@ -6407,9 +6441,15 @@ async function mayorContableChatIA(mes,mep){
       const v=Object.values(r);
       const col0=String(v[0]||'').trim();
       const concepto=String(v[3]||'').trim();
-      const mCta=/^Cta:\s*[\d.]+\s+(.+)$/.exec(col0);
+      const mCta=/^Cta:\s*([\d.]+)\s+(.+)$/.exec(col0);
       if(mCta){
-        cuentaActual=mCta[1].trim();
+        const codigo=mCta[1].trim();
+        const nombreBase=mCta[2].trim();
+        let nombre=nombreBase;
+        if(codigoDeNombre[nombreBase]===undefined) codigoDeNombre[nombreBase]=codigo;
+        else if(codigoDeNombre[nombreBase]!==codigo) nombre=nombreBase+' #'+codigo;
+        cuentaActual=nombre;
+        codigos[cuentaActual]=codigo;
         if(!detalle[cuentaActual]) detalle[cuentaActual]=[];
         return;
       }
@@ -6438,6 +6478,7 @@ async function mayorContableChatIA(mes,mep){
   }catch(e){
     console.error(`No se pudo obtener el mayor contable de ${mes} (no bloqueante):`,e.message);
   }
+  ST.staffCodigoPorCuenta[mes]=codigos;
   return detalle;
 }
 // Portado de extract_data.js (proveedorCanonico), ya validado ahí para el
