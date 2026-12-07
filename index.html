@@ -3271,76 +3271,37 @@ function buildGastosAreaTableHTML(){
     }
     return null;
   };
-  // Nota de una fila hija (ej. "Serv. Contratados Back") -- primero se
-  // busca en "Aclaración de cuentas" (ST.aclaracionCuentas: qué proveedores
-  // componen esa cuenta, dato fijo, no depende del mes). Sueldos y CS y
-  // Gastos de Hardware no tienen aclaración cargada para las áreas de
-  // staff todavía, así que ahí se usa la nota de la hoja de ese mes en
-  // vez de dejarlo en blanco. En Consolidado esa nota puede cambiar mes a
-  // mes (ej. "Viajes", un viaje distinto cada vez); mismo criterio que
-  // getConsNote en buildDetalleTable: si es la misma en todos los meses
-  // que la tienen se muestra, si cambia no se muestra nada.
-  const notaAclaracion=childName=>{
-    const lista=Array.isArray(childName)?childName:[childName];
-    for(const n of lista){
-      const det=ST.aclaracionCuentas?.get(n);
-      if(det&&det!=='-') return det;
-    }
-    return '';
-  };
-  const notaHoja=childName=>{
-    if(mesF!=='__consolidado__'){
-      const row=findRow(ST.mesData[mesF]?.annotated||[],childName);
-      return row?(row._allNotes||row._note||'').trim():'';
-    }
-    const notas=new Set();
-    ST.meses.forEach(m=>{
-      const row=findRow(ST.mesData[m]?.annotated||[],childName);
-      const n=row&&(row._allNotes||row._note||'').trim();
-      if(n) notas.add(n);
-    });
-    return notas.size===1?[...notas][0]:'';
-  };
-  const notaDe=childName=>notaAclaracion(childName)||notaHoja(childName);
   const escAttr=s=>String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
   const notaJsEsc=s=>String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/[\r\n]+/g,' ');
   const colspanTotal=STAFF_AREAS.length+2;
-  // Celda de monto: siempre clickeable (si tiene valor) para desplegar,
-  // debajo de esta fila, el desglose por proveedor de esa cuenta/mes --
-  // ver toggleStaffCelda()/renderStaffFilaExpandida() más abajo. El
-  // subrayado punteado (misma clase "ajuste-link" que ya usan los demás
-  // ajustes clickeables de la app) marca que la celda es interactiva,
-  // tenga o no una nota de "Aclaración de cuentas" cargada.
-  const montoCellConNota=(c)=>{
-    const {v,rubroNombre,staffArea}=c;
-    if(v==null) return `<td class="r" style="color:var(--muted)">—</td>`;
-    const disp=v?fmtD(v):'—';
-    if(!v) return `<td class="r">${disp}</td>`;
-    const onclickJs=`toggleStaffCelda('${notaJsEsc(rubroNombre)}','${notaJsEsc(staffArea)}')`;
-    return `<td class="r"><span class="ajuste-link" style="cursor:pointer" onclick="event.stopPropagation();${escAttr(onclickJs)}">${disp}</span></td>`;
-  };
+  // Celda de monto: plana -- lo clickeable ahora es el NOMBRE del rubro
+  // (toggle-icon ▶, mismo patrón que Gastos Fijos Detalle/Análisis de
+  // Costos), que despliega las 6 áreas juntas en una matriz proveedor ×
+  // área debajo de la fila. Ver toggleStaffRubro()/renderStaffRubroExpandido().
+  const montoCell=(v)=>v==null?`<td class="r" style="color:var(--muted)">—</td>`:`<td class="r">${v?fmtD(v):'—'}</td>`;
   const totalesPorStaff=STAFF_AREAS.map(()=>0);
   const bodyRows=Object.keys(STAFF_SUFIJO_HIJO).map(rubroNombre=>{
     const mapa=STAFF_SUFIJO_HIJO[rubroNombre];
     const celdas=STAFF_AREAS.map((sa,i)=>{
       const childName=mapa[sa];
-      if(!childName) return {v:null,nota:''};
+      if(!childName) return {v:null};
       const childRow=findRow(d.annotated,childName);
       const v=childRow?rowTotal(childRow):0;
       totalesPorStaff[i]+=v;
-      return {v,nota:notaDe(childName),rubroNombre,staffArea:sa,childName};
+      return {v};
     });
     const tot=celdas.reduce((s,c)=>s+(c.v||0),0);
-    const filaPrincipal=`<tr>
-      <td>${STAFF_RUBRO_LABEL[rubroNombre]}</td>
-      ${celdas.map(c=>montoCellConNota(c)).join('')}
+    const hayDatos=celdas.some(c=>c.v);
+    const isOpen=ST.staffExpanded.has(rubroNombre);
+    const onclickRow=hayDatos?` onclick="toggleStaffRubro('${escAttr(notaJsEsc(rubroNombre))}')"`:'';
+    const toggleIcon=hayDatos?'<span class="toggle-icon">▶</span>':'<span class="toggle-icon" style="visibility:hidden">▶</span>';
+    const filaPrincipal=`<tr class="row-parent${isOpen?' open':''}"${onclickRow}>
+      <td><div class="name-wrap">${toggleIcon}${STAFF_RUBRO_LABEL[rubroNombre]}</div></td>
+      ${celdas.map(c=>montoCell(c.v)).join('')}
       <td class="r" style="font-weight:600">${tot?fmtD(tot):'—'}</td>
     </tr>`;
-    const filasExpandidas=celdas
-      .filter(c=>c.v&&ST.staffExpanded.has(c.rubroNombre+'||'+c.staffArea))
-      .map(c=>renderStaffFilaExpandida(c,mesF,colspanTotal))
-      .join('');
-    return filaPrincipal+filasExpandidas;
+    const filaExpandida=(hayDatos&&isOpen)?renderStaffRubroExpandido(rubroNombre,mesF,colspanTotal):'';
+    return filaPrincipal+filaExpandida;
   }).join('');
   const granTotal=totalesPorStaff.reduce((s,v)=>s+v,0);
   return `<div style="overflow-x:auto"><table>
@@ -3507,15 +3468,18 @@ function closeNotaModal(){
 // esas mismas funciones en vez de duplicar el fetch/parseo acá.
 // Desplegable en la fila misma (no un popup aparte) -- a pedido, mismo
 // criterio visual que el resto de las tablas expandibles de la app
-// (Gastos Fijos Detalle, Análisis de Costos): ST.staffExpanded guarda qué
-// celdas están abiertas (Set de "rubro||área"), y ST.staffProveedoresCache
-// el resultado ya resuelto por "cuenta||mes" para no re-pedir el mayor
-// contable en cada re-render (toggleStaffCelda re-renderiza TODA la tabla
-// cada vez que se abre/cierra una celda o llega una respuesta).
-function toggleStaffCelda(rubroNombre,staffArea){
-  const key=rubroNombre+'||'+staffArea;
-  if(ST.staffExpanded.has(key)) ST.staffExpanded.delete(key);
-  else ST.staffExpanded.add(key);
+// (Gastos Fijos Detalle, Análisis de Costos): clic en el NOMBRE del
+// rubro (no en una celda puntual) despliega, debajo de esa fila, el
+// desglose por proveedor de las 6 áreas de staff A LA VEZ -- una fila
+// por proveedor, con una columna por área (misma estructura que la fila
+// del rubro), en vez de tener que abrir cada celda una por una.
+// ST.staffExpanded: Set de nombres de rubro abiertos. ST.staffRubroCache:
+// resultado ya mezclado (todas las áreas juntas) por "rubro||mes" --
+// re-renderiza TODA la tabla al abrir/cerrar un rubro o cuando llega la
+// respuesta del fetch.
+function toggleStaffRubro(rubroNombre){
+  if(ST.staffExpanded.has(rubroNombre)) ST.staffExpanded.delete(rubroNombre);
+  else ST.staffExpanded.add(rubroNombre);
   rerenderGastosAreaWrap();
 }
 function rerenderGastosAreaWrap(){
@@ -3523,10 +3487,10 @@ function rerenderGastosAreaWrap(){
   if(wrap) wrap.innerHTML=buildGastosAreaTableHTML();
 }
 // Cachea por mes (ST.staffMepCache/staffLedgerCache): hay hasta 6 rubros ×
-// 6 áreas de staff = 36 celdas posibles, y re-pedir el mismo mes para cada
-// una sería re-fetchear y re-parsear el mayor contable entero 36 veces en
-// Consolidado (36 × 10 meses). Una vez cargado un mes, cualquier otra
-// celda de ese mismo mes reusa el mismo detalle ya parseado.
+// 6 áreas de staff = 36 cuentas posibles, y re-pedir el mismo mes para
+// cada una sería re-fetchear y re-parsear el mayor contable entero 36
+// veces en Consolidado (36 × 10 meses). Una vez cargado un mes, cualquier
+// otra cuenta de ese mismo mes reusa el mismo detalle ya parseado.
 async function cargarProveedoresStaff(childName,mesF){
   const meses=mesF==='__consolidado__'?ST.meses:[mesF];
   const porMes=await Promise.all(meses.map(async m=>{
@@ -3546,34 +3510,64 @@ async function cargarProveedoresStaff(childName,mesF){
     .filter(f=>Math.abs(f.total)>0.5)
     .sort((a,b)=>Math.abs(b.total)-Math.abs(a.total));
 }
-// Fila expandida de una celda abierta -- si todavía no está en caché,
-// dispara el fetch (fire-and-forget: al resolver, si la celda sigue
-// abierta, re-renderiza toda la tabla para mostrar el resultado) y
-// mientras tanto muestra "Cargando…" en esta misma pasada de render.
-function renderStaffFilaExpandida(c,mesF,colspan){
-  const cacheKey=c.childName+'||'+mesF;
-  const cached=ST.staffProveedoresCache[cacheKey];
-  let bodyHtml;
-  if(cached===undefined){
-    bodyHtml='<span style="color:var(--muted)">Cargando…</span>';
-    cargarProveedoresStaff(c.childName,mesF).then(filas=>{
-      ST.staffProveedoresCache[cacheKey]=filas;
-      if(ST.staffExpanded.has(c.rubroNombre+'||'+c.staffArea)) rerenderGastosAreaWrap();
-    }).catch(()=>{
-      ST.staffProveedoresCache[cacheKey]=[];
-      if(ST.staffExpanded.has(c.rubroNombre+'||'+c.staffArea)) rerenderGastosAreaWrap();
+// Junta el desglose por proveedor de las 6 áreas de staff de un rubro en
+// una sola matriz proveedor × área -- un mismo proveedor puede facturarle
+// a más de un área (ej. Celeri Tecnolog a Back Office Y a IT), así que se
+// suma por proveedor real, no por área.
+async function cargarProveedoresStaffRubro(rubroNombre,mesF){
+  const mapa=STAFF_SUFIJO_HIJO[rubroNombre]||{};
+  const porArea=await Promise.all(STAFF_AREAS.map(async sa=>{
+    const childName=mapa[sa];
+    if(!childName) return [sa,[]];
+    return [sa,await cargarProveedoresStaff(childName,mesF)];
+  }));
+  const porProveedor={};
+  porArea.forEach(([sa,filas])=>{
+    filas.forEach(f=>{
+      if(!porProveedor[f.proveedor]) porProveedor[f.proveedor]={areas:{},total:0};
+      porProveedor[f.proveedor].areas[sa]=f.total;
+      porProveedor[f.proveedor].total+=f.total;
     });
-  }else if(!cached.length){
-    bodyHtml='<span style="color:var(--muted)">Sin movimientos para este período.</span>';
-  }else{
-    bodyHtml=cached.map(f=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:3px 0"><span>${escHtml(f.proveedor)}</span><span style="font-family:'DM Mono',monospace;white-space:nowrap">${fmtD(f.total)}</span></div>`).join('');
+  });
+  return Object.entries(porProveedor)
+    .map(([proveedor,v])=>({proveedor,areas:v.areas,total:v.total}))
+    .sort((a,b)=>Math.abs(b.total)-Math.abs(a.total));
+}
+// Fila(s) expandida(s) de un rubro abierto -- si todavía no está en
+// caché, dispara el fetch (fire-and-forget: al resolver, si el rubro
+// sigue abierto, re-renderiza toda la tabla) y mientras tanto muestra
+// "Cargando…" en esta misma pasada de render. "colspan" es solo para la
+// fila de "Cargando…"/"Sin movimientos" (un único td); las filas de
+// proveedor repiten la misma estructura de columnas que la fila del
+// rubro (una celda por área + total), no un colspan.
+function renderStaffRubroExpandido(rubroNombre,mesF,colspan){
+  const cacheKey=rubroNombre+'||'+mesF;
+  const cached=ST.staffRubroCache[cacheKey];
+  if(cached===undefined){
+    cargarProveedoresStaffRubro(rubroNombre,mesF).then(filas=>{
+      ST.staffRubroCache[cacheKey]=filas;
+      if(ST.staffExpanded.has(rubroNombre)) rerenderGastosAreaWrap();
+    }).catch(()=>{
+      ST.staffRubroCache[cacheKey]=[];
+      if(ST.staffExpanded.has(rubroNombre)) rerenderGastosAreaWrap();
+    });
+    return `<tr class="row-child"><td class="indent" colspan="${colspan}" style="color:var(--muted)">Cargando…</td></tr>`;
   }
-  const notaHtml=c.nota?`<div style="margin-bottom:6px;font-style:italic;color:var(--muted)">${escHtml(c.nota)}</div>`:'';
-  return `<tr class="row-child"><td colspan="${colspan}" style="padding:8px 16px 10px 28px;background:#fdfcfb;font-size:11px;color:var(--grafito)">
-    <div style="font-weight:600;margin-bottom:4px">${escHtml(c.staffArea)}</div>
-    ${notaHtml}
-    ${bodyHtml}
-  </td></tr>`;
+  if(!cached.length){
+    return `<tr class="row-child"><td class="indent" colspan="${colspan}" style="color:var(--muted)">Sin movimientos para este período.</td></tr>`;
+  }
+  const filas=cached.map(p=>{
+    const cells=STAFF_AREAS.map(sa=>{
+      const v=p.areas[sa];
+      return `<td class="r">${v?fmtD(v):'—'}</td>`;
+    }).join('');
+    return `<tr class="row-child">
+      <td class="indent">${escHtml(p.proveedor)}</td>
+      ${cells}
+      <td class="r" style="font-weight:600">${fmtD(p.total)}</td>
+    </tr>`;
+  }).join('');
+  return filas;
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeAjusteModal();closeNotaModal();}});
 
@@ -4537,7 +4531,7 @@ function drawCharts(tab){
 }
 
 // ── STATE & NAV ──────────────────────────────────────────────────
-const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffExpanded:new Set(),staffProveedoresCache:{},expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
+const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffExpanded:new Set(),staffRubroCache:{},expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
 
 // Oculta del menú lateral las pestañas que no estén en `permitidas`.
 // El rol 'full' nunca llama a esto (ve todo, sin filtrar).
