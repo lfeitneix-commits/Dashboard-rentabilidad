@@ -4114,7 +4114,7 @@ function eerrFindRow(d,ref){
       ||d.annotated.find(r=>r._nom===ref._nom)||null;
 }
 
-function eerrModeloComercial(area,cols){
+function eerrModeloComercial(area,cols,sinHijos){
   const base=cols.length>1?getConsolidadoDetalle():cols[0].d;
   const rows=base.annotated;
   const ocultarIndirectos=ST.role==='lideres';
@@ -4134,7 +4134,14 @@ function eerrModeloComercial(area,cols){
       lineas.push({tipo:muted?'muted':'linea',label:r._nom,vals:v,gasto:tipo!=='ing'});
       // Hijos: solo si el padre se abre en 2+ cuentas con monto para esta
       // área (ej. FAs + Mza) -- con una sola, el hijo repetiría el número.
-      if(r._parent&&!PARENTS_SIN_DESPLEGABLE.has(r._nom)){
+      // En gastos indirectos esos "hijos" son, en realidad, OTRAS áreas de
+      // staff (Back/IT/Adm/RRHH/MKTG) de las que viene prorrateada la
+      // plata -- abrirlos en el reporte imprimible de un área hacía
+      // parecer que se estaba mostrando "todo" (las demás áreas), cuando
+      // lo que importa acá es el total ya prorrateado de ESTA área
+      // (sinHijos, a pedido explícito: "no me muestres en el reporte de
+      // la mesa TODO").
+      if(!sinHijos&&r._parent&&!PARENTS_SIN_DESPLEGABLE.has(r._nom)){
         const hijos=rows.filter(h=>h._child&&h._parentId===r._parentId)
           .map(h=>({h,v:valsDe(h)})).filter(x=>noCero(x.v));
         if(hijos.length>=2) hijos.forEach(({h,v})=>lineas.push({tipo:'hijo',label:h._nom,vals:v,gasto:tipo!=='ing'}));
@@ -4190,8 +4197,14 @@ async function eerrModeloStaff(area,cols){
   return {lineas,totalEgresos:total,staff:true};
 }
 
-function eerrPaginaHTML(area,periodo,cols,modelo){
-  const acum=cols.length>1;
+// "resumen": fuerza una sola columna de Total (como si fuera un solo
+// mes), aunque el período tenga varios meses cargados -- a pedido
+// explícito ("necesito que sea un reporte consolidado", sin la apertura
+// mensual). Cada línea ya suma sus meses con sum(l.vals) sea cual sea
+// el modo, así que el cálculo no cambia, solo cómo se pinta.
+function eerrPaginaHTML(area,periodo,cols,modelo,modoHoja){
+  const resumen=modoHoja==='resumen';
+  const acum=!resumen&&cols.length>1;
   const sum=a=>a.reduce((s,v)=>s+v,0);
   const n0=v=>new Intl.NumberFormat('es-AR',{maximumFractionDigits:0}).format(Math.round(v));
   // Gastos (vienen positivos del sheet) entre paréntesis; resultados con
@@ -4211,7 +4224,7 @@ function eerrPaginaHTML(area,periodo,cols,modelo){
   const ncols=(acum?cols.length+1:1)+(pctCol?1:0);
   const head=acum
     ?cols.map(c=>`<th>${c.mes.slice(0,3)}</th>`).join('')+'<th class="tot">Total</th>'
-    :`<th>${cols[0].mes}</th>`+(pctCol?`<th class="pct">${modelo.staff?'% s/ total':'% s/ ingr.'}</th>`:'');
+    :`<th>${resumen&&cols.length>1?'Total':cols[0].mes}</th>`+(pctCol?`<th class="pct">${modelo.staff?'% s/ total':'% s/ ingr.'}</th>`:'');
   const body=modelo.lineas.map(l=>{
     if(l.tipo==='seccion') return `<tr class="sec"><td colspan="${ncols+1}">${l.label}</td></tr>`;
     if(l.tipo==='nota') return `<tr class="nota"><td colspan="${ncols+1}">${l.label}</td></tr>`;
@@ -4227,7 +4240,7 @@ function eerrPaginaHTML(area,periodo,cols,modelo){
     }
     return fila;
   }).join('');
-  const per=acum?`Acumulado ${cols[0].mes} – ${cols[cols.length-1].mes} 2026`:`${cols[0].mes} 2026`;
+  const per=(acum||(resumen&&cols.length>1))?`Acumulado ${cols[0].mes} – ${cols[cols.length-1].mes} 2026`:`${cols[0].mes} 2026`;
   const tipoArea=modelo.staff?'Área de staff':'Área comercial';
   const pie=modelo.staff
     ?'Montos en USD. Egresos según la asignación de gastos indirectos por área de staff del Centro de Costos.'
@@ -4236,10 +4249,79 @@ function eerrPaginaHTML(area,periodo,cols,modelo){
   return `<section class="page">
     <header>
       <div class="logo">${logo}</div>
-      <div class="hd-r"><div class="kicker">Estado de Resultados · ${tipoArea}</div><h1>${area}</h1><div class="per">${per} · USD</div></div>
+      <div class="hd-r"><div class="kicker">Estado de Resultados · ${tipoArea}${resumen?' · Consolidado':''}</div><h1>${area}</h1><div class="per">${per} · USD</div></div>
     </header>
     <table><thead><tr><th class="lbl"></th>${head}</tr></thead><tbody>${body}</tbody></table>
     <footer><span>${pie}</span><span>Emitido ${new Date().toLocaleDateString('es-AR')}</span></footer>
+  </section>`;
+}
+
+// ── HOJA 2 · DESGLOSE POR PROVEEDOR (SOLO del área del reporte) ───────
+// A pedido explícito: además de la hoja de totales ("resumen" arriba),
+// una segunda hoja con el desglose real por proveedor dentro de cada
+// rubro -- igual criterio que "Áreas de Staff" (cargarProveedoresStaff,
+// con el mismo fallback/desambiguación por código de cuenta), pero acá
+// para UNA sola área a la vez (nunca mezclando las demás). "Sueldos y
+// CS" queda afuera a propósito (su detalle en el mayor contable son
+// nombres de empleados, no proveedores reales).
+// Para áreas comerciales no existe un mapeo fijo tipo STAFF_SUFIJO_HIJO
+// -- se arma dinámicamente a partir de CHILD_TO_PARENT: la cuenta hija
+// cuyo nombre termina en " "+AREA_SUFIJO_HIJO[area] (mismo criterio que
+// notaLiderSeguraUnMes) es la de esa área, sea cual sea el rubro.
+function eerrRubrosDirectosDe(area){
+  const sufijo=AREA_SUFIJO_HIJO[area];
+  if(!sufijo) return [];
+  const vistoParent=new Set();
+  const out=[];
+  Object.keys(CHILD_TO_PARENT).forEach(child=>{
+    if(!child.trim().endsWith(' '+sufijo)) return;
+    const parent=CHILD_TO_PARENT[child];
+    if(/^Sueldos y CS/.test(parent)) return;
+    if(vistoParent.has(parent)) return;
+    vistoParent.add(parent);
+    out.push({childName:child,label:parent.replace(/\s*(Directos?|Indirectos?)$/,'')});
+  });
+  return out;
+}
+async function eerrDesgloseProveedor(area,periodo){
+  const esStaff=STAFF_AREAS.includes(area);
+  const rubros=esStaff
+    ?Object.keys(STAFF_SUFIJO_HIJO).filter(r=>r!=='Sueldos y CS Indirectos'&&STAFF_SUFIJO_HIJO[r][area])
+      .map(r=>({childName:STAFF_SUFIJO_HIJO[r][area],label:STAFF_RUBRO_LABEL[r]||r}))
+    :eerrRubrosDirectosDe(area);
+  const areaEsperada=esStaff?area:undefined;
+  // "Acumulado" en esta vista EERR usa el sentinel '__acum__'; el que
+  // espera cargarProveedoresStaff (y lo que cachea ST.staffLedgerCache)
+  // es '__consolidado__' -- sin este mapeo, se buscaba literalmente un
+  // mes llamado "__acum__" y el desglose quedaba siempre vacío.
+  const mesF=periodo==='__acum__'?'__consolidado__':periodo;
+  const lineas=[];
+  for(const {childName,label} of rubros){
+    const keyFn=/Representaci/i.test(label)?conceptoOProveedorChatIA:proveedorCanonicoChatIA;
+    const filas=await cargarProveedoresStaff(childName,mesF,keyFn,areaEsperada);
+    if(!filas.length) continue;
+    const total=filas.reduce((s,f)=>s+f.total,0);
+    lineas.push({tipo:'rubro',label,total});
+    filas.forEach(f=>lineas.push({tipo:'proveedor',label:f.proveedor,total:f.total}));
+  }
+  return lineas;
+}
+function eerrDesglosePaginaHTML(area,periodo,lineas){
+  const n0=v=>new Intl.NumberFormat('es-AR',{maximumFractionDigits:0}).format(Math.round(v));
+  const esStaff=STAFF_AREAS.includes(area);
+  const per=periodo==='__acum__'?`Acumulado ${ST.meses[0]||''} – ${ST.meses[ST.meses.length-1]||''} 2026`:`${periodo} 2026`;
+  const body=lineas.map(l=>l.tipo==='rubro'
+    ?`<tr class="sec"><td colspan="2">${escHtml(l.label)}</td><td class="r">${n0(l.total)}</td></tr>`
+    :`<tr class="hijo"><td colspan="2">${escHtml(l.label)}</td><td class="r">${n0(l.total)}</td></tr>`
+  ).join('')||`<tr><td colspan="3" style="color:#9A8E7D;padding:10px 6px;font-style:italic">Sin movimientos identificables para este período.</td></tr>`;
+  const logo=(document.querySelector('.tb-logo svg')||{}).outerHTML||'';
+  return `<section class="page">
+    <header>
+      <div class="logo">${logo}</div>
+      <div class="hd-r"><div class="kicker">Desglose por proveedor · ${esStaff?'Área de staff':'Área comercial'}</div><h1>${area}</h1><div class="per">${per} · USD</div></div>
+    </header>
+    <table><thead><tr><th class="lbl"></th><th></th><th class="r">Monto</th></tr></thead><tbody>${body}</tbody></table>
+    <footer><span>Montos en USD. Proveedores/conceptos reales del mayor contable, dentro de cada rubro de ${area}.</span><span>Emitido ${new Date().toLocaleDateString('es-AR')}</span></footer>
   </section>`;
 }
 
@@ -4277,15 +4359,21 @@ td.pct,th.pct{color:#9A8E7D;width:60px}
 footer{display:flex;justify-content:space-between;gap:20px;margin-top:16px;padding-top:8px;border-top:1px solid #EDE8E1;font-size:8.5px;color:#9A8E7D}
 `;
 
+// Dos hojas por área -- nunca mezcladas entre áreas (a pedido explícito,
+// "SOLO del área que me estás armando el reporte"): 1) consolidado (el
+// total del período por rubro, sin apertura mensual) y 2) el desglose
+// real por proveedor dentro de cada rubro de ESA área.
 async function imprimirEERRAreas(areas,periodo){
   const cols=eerrColumnas(periodo);
   if(!cols.length) throw new Error('no hay datos cargados para ese período');
   const paginas=[];
   for(const a of areas){
-    const modelo=STAFF_AREAS.includes(a)?await eerrModeloStaff(a,cols):eerrModeloComercial(a,cols);
-    paginas.push(eerrPaginaHTML(a,periodo,cols,modelo));
+    const modelo=STAFF_AREAS.includes(a)?await eerrModeloStaff(a,cols):eerrModeloComercial(a,cols,true);
+    paginas.push(eerrPaginaHTML(a,periodo,cols,modelo,'resumen'));
+    const lineasDesglose=await eerrDesgloseProveedor(a,periodo);
+    paginas.push(eerrDesglosePaginaHTML(a,periodo,lineasDesglose));
   }
-  const apaisado=cols.length>1;
+  const apaisado=false;
   const titulo=`EERR ${areas.length>1?'por área':areas[0]} - ${periodo==='__acum__'?'Acumulado':periodo} 2026`;
   const doc=`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${titulo}</title>
     <style>${EERR_PRINT_CSS}@page{size:A4 ${apaisado?'landscape':'portrait'};margin:12mm 12mm 10mm}</style></head>
