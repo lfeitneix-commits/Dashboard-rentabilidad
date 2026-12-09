@@ -4295,6 +4295,30 @@ function eerrRubrosDirectosDe(area){
   });
   return out;
 }
+// "Gastos de Viajes" no siempre tiene cuenta propia con movimientos en el
+// mayor contable detallado (ej. FAs -- confirmado en vivo: cero líneas en
+// los 10 meses, ni "Gastos de Viajes FAs" ni "... Mza"). La planilla
+// anotada SÍ tiene el monto real por área en la fila "Viajes" (sin
+// desglose por proveedor, pero con una nota de texto libre por mes que
+// mezcla los viajes de varias áreas, ej. "Viaje Bren y viaje Facu-Bauti").
+// Se arma acá, UNA línea por mes con monto real para esta área, el mismo
+// separarNotaPorPersona ya usado (y ya validado a mano) para la vista
+// segura de líderes -- mejor esto que dejar el rubro vacío cuando el
+// mayor contable no tiene el detalle.
+function eerrDesgloseViajesDesdeNota(area,periodo){
+  const cols=eerrColumnas(periodo);
+  const out=[];
+  cols.forEach(({mes,d})=>{
+    const row=(d.annotated||[]).find(r=>r._nom&&r._nom.trim()==='Viajes');
+    if(!row) return;
+    const total=getAreaVal(row,area);
+    if(Math.abs(total)<0.5) return;
+    const otraAreaConMonto=TODAS_AREAS.some(a=>a!==area&&!!getAreaVal(row,a));
+    const nota=separarNotaPorPersona(limpiarNota(row._allNotes||row._note),area,!otraAreaConMonto);
+    out.push({proveedor:nota||mes,total});
+  });
+  return out;
+}
 async function eerrDesgloseProveedor(area,periodo){
   const esStaff=STAFF_AREAS.includes(area);
   const rubros=esStaff
@@ -4327,7 +4351,17 @@ async function eerrDesgloseProveedor(area,periodo){
       .map(([proveedor,v])=>({proveedor,total:v.total,detalles:v.detalles.length?v.detalles:null}))
       .filter(f=>Math.abs(f.total)>0.5)
       .sort((a,b)=>Math.abs(b.total)-Math.abs(a.total));
-    if(!filas.length) continue;
+    if(!filas.length){
+      if(!esStaff&&label==='Gastos de Viajes'){
+        const filasViajes=eerrDesgloseViajesDesdeNota(area,periodo);
+        if(filasViajes.length){
+          const totalViajes=filasViajes.reduce((s,f)=>s+f.total,0);
+          lineas.push({tipo:'rubro',label,total:totalViajes});
+          filasViajes.forEach(f=>lineas.push({tipo:'proveedor',label:f.proveedor,total:f.total}));
+        }
+      }
+      continue;
+    }
     const total=filas.reduce((s,f)=>s+f.total,0);
     lineas.push({tipo:'rubro',label,total});
     filas.forEach(f=>lineas.push({tipo:'proveedor',label:etiquetaConDetalle(f),total:f.total}));
