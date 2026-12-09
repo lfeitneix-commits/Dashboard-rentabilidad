@@ -4163,19 +4163,21 @@ function eerrModeloComercial(area,cols,sinHijos){
   lineas.push({tipo:'resultado',label:'Contribución directa',vals:contrib,margen:true});
 
   let indVals=null;
+  let resAntesVals=null;
   if(!ocultarIndirectos){
     lineas.push({tipo:'seccion',label:'Gastos indirectos'});
     cuentasDe('ind',r=>!esImp(r));
     const ind=d=>d.indirectosRow;
     indVals=cols.map(c=>ind(c.d)?getAreaVal(ind(c.d),area):0);
     lineas.push({tipo:'total',label:'Total gastos indirectos',vals:indVals,gasto:true});
-    lineas.push({tipo:'resultado',label:'Resultado antes de impuestos',vals:valsKey('resAntesRow'),margen:true});
+    resAntesVals=valsKey('resAntesRow');
+    lineas.push({tipo:'resultado',label:'Resultado antes de impuestos',vals:resAntesVals,margen:true});
     lineas.push({tipo:'seccion',label:'Impuestos'});
     cuentasDe('ind',esImp);
     lineas.push({tipo:'total',label:'Total impuestos',vals:valsKey('impuestosRow'),gasto:true});
     lineas.push({tipo:'resultado',label:'Resultado neto',vals:valsKey('resDespuesRow'),margen:true,final:true});
   }
-  return {lineas,ingresos:ing,dirVals:dir,indVals,staff:false};
+  return {lineas,ingresos:ing,dirVals:dir,indVals,resAntesVals,staff:false};
 }
 
 async function eerrModeloStaff(area,cols){
@@ -4249,14 +4251,18 @@ function eerrPaginaHTML(area,periodo,cols,modelo,modoHoja){
     :(ST.role==='lideres'?'Montos en USD. Incluye solo gastos directos del área.':'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.');
   const logo=(document.querySelector('.tb-logo svg')||{}).outerHTML||'';
   // Cuadrito de arriba (a pedido explícito): Ingresos / Egresos Directos
-  // / Egresos Indirectos de un vistazo, antes del detalle por rubro.
-  // Solo aplica a áreas comerciales -- las de staff no tienen ingresos
-  // ni separan directos/indirectos (ver eerrModeloStaff).
+  // / Egresos Indirectos / Resultado de un vistazo, antes del detalle por
+  // rubro -- "Resultado" es el antes de impuestos (Ingresos - Egresos
+  // Directos - Egresos Indirectos, mismas 3 cuentas de arriba; el neto
+  // después de impuestos ya se ve en la última fila de la tabla). Solo
+  // aplica a áreas comerciales -- las de staff no tienen ingresos ni
+  // separan directos/indirectos (ver eerrModeloStaff).
   let kpis='';
   if(!modelo.staff){
     const dirTot=modelo.dirVals?sum(modelo.dirVals):0;
     const tiles=[['Ingresos',ingTot,false],['Egresos Directos',dirTot,true]];
     if(modelo.indVals) tiles.push(['Egresos Indirectos',sum(modelo.indVals),true]);
+    if(modelo.resAntesVals) tiles.push(['Resultado',sum(modelo.resAntesVals),false]);
     kpis=`<div class="kpis">${tiles.map(([label,v,gasto])=>`<div class="kpi"><div class="kpi-lbl">${label}</div><div class="kpi-val">${fmtCel(v,gasto)}</div></div>`).join('')}</div>`;
   }
   return `<section class="page">
