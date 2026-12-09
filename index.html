@@ -404,6 +404,24 @@ const GASTOS_LEDGER_GID={
   Mayo:'1112341850',Junio:'1053178830',Julio:'937435377',Agosto:'373585666',
   Septiembre:'1998710674',Octubre:'328576470',
 };
+// Override manual de proveedor para una línea puntual del mayor contable --
+// proveedorCanonicoChatIA() asume que el concepto trae un código de
+// comprobante tipo "N-NNNN" después del nombre real del proveedor, pero
+// algunas cuentas usan ese mismo formato para una FECHA ("09-2026",
+// "13-10") en vez de un código -- ahí el nombre que se extrae es genérico
+// ("GASTOS DOLAR VISA", "PAGOS"), no dice de qué proveedor es. Portado de
+// PROVEEDOR_LEDGER_MANUAL en extract_data.js (ya validado ahí para el
+// Anexo de los reportes PDF): "Suscripciones Mesa" en Octubre 2026, 4
+// líneas de tarjeta en dólares que contabilidad confirmó por mail son
+// OpenAI/Anthropic/GitHub. Clave: cuenta + mes + monto en ARS exacto de
+// ESA línea, no el texto del concepto -- evita reetiquetar de casualidad
+// otra línea de otro mes que comparta concepto.
+const PROVEEDOR_LEDGER_MANUAL={
+  'Suscripciones Mesa|Octubre|1637100':'OpenAI (ChatGPT) / Anthropic (Claude) -- Nicolás Olivares, Pablo Sánches, Ignacio Mendiberri',
+  'Suscripciones Mesa|Octubre|59670':'GitHub',
+  'Suscripciones Mesa|Octubre|1872700':'OpenAI (ChatGPT, 6 Pro + 1 suscripción)',
+  'Suscripciones Mesa|Octubre|135080':'GitHub',
+};
 // Glosario "qué es cada cuenta" por proveedor/gasto (hoja "Aclaración de
 // cuentas") -- se usa solo para líderes de área, para no mostrarles la nota
 // mensual "cruda" de una cuenta con desglose por área (podría hablar de
@@ -3580,7 +3598,7 @@ async function cargarProveedoresStaff(childName,mesF,keyFn,areaEsperada){
   const porProveedor={};
   const detallesPorProveedor={};
   porMes.forEach(movs=>(movs||[]).forEach(mv=>{
-    const prov=keyFn(mv.concepto);
+    const prov=mv.nombreManual||keyFn(mv.concepto);
     porProveedor[prov]=(porProveedor[prov]||0)+mv.montoUSD;
     if(conDetalle){
       const det=detalleDeConceptoChatIA(mv.concepto);
@@ -6952,7 +6970,8 @@ async function mayorContableChatIA(mes,mep){
       const haber=parseNum(v[5]);
       const montoArs=debe+haber;
       if(montoArs!==0){
-        detalle[cuentaActual].push({fecha:String(v[1]||'').trim(),concepto,montoUSD:montoArs/mep});
+        const nombreManual=PROVEEDOR_LEDGER_MANUAL[`${cuentaActual}|${mes}|${Math.round(montoArs)}`];
+        detalle[cuentaActual].push({fecha:String(v[1]||'').trim(),concepto,montoUSD:montoArs/mep,...(nombreManual?{nombreManual}:{})});
       }
     });
   }catch(e){
@@ -6971,7 +6990,19 @@ async function mayorContableChatIA(mes,mep){
 // por nombre real.
 function proveedorCanonicoChatIA(concepto){
   const m=/^(COMPRAS|PAGOS)\s+(.+?)\s+\d{1,6}-\d{2,8}\b/i.exec(concepto);
-  const nombre=m?m[2].trim():(concepto.replace(/\s*TC:\s*\d+.*$/i,'').trim()||concepto);
+  // Si no hay comprobante real con el formato de arriba (ej. el número
+  // quedó cortado por el límite de ancho de la celda en el export CSV, o
+  // lo que sigue al número es una FECHA "16-06" pegada a la palabra
+  // siguiente sin espacio, que no cuenta como límite de palabra), el
+  // fallback SOLO saca "COMPRAS/PAGOS" y el marcador "TC: NNNN" sueltos --
+  // antes se borraba TODO desde "TC:" hasta el final, lo que dejaba un
+  // "PAGOS" pelado sin ningún dato real (visto en vivo: "Suscripciones
+  // Mesa" juntando ahí adentro GitHub, OpenAI y otros proveedores
+  // distintos bajo la misma fila genérica).
+  const nombre=m?m[2].trim():(concepto
+    .replace(/^(COMPRAS|PAGOS)\s+/i,'')
+    .replace(/\bTC:\s*\d+\s*/i,'')
+    .trim()||concepto);
   const mTC=/^TC:\s*\d+\s+(.+)$/i.exec(nombre);
   return mTC?mTC[1].trim():nombre;
 }
@@ -7432,7 +7463,7 @@ async function ejecutarHerramientaChatIA(name,args){
         Object.entries(cuentas).forEach(([c,movs])=>{
           const porProveedor={};
           movs.forEach(mv=>{
-            const prov=proveedorCanonicoChatIA(mv.concepto);
+            const prov=mv.nombreManual||proveedorCanonicoChatIA(mv.concepto);
             porProveedor[prov]=(porProveedor[prov]||0)+mv.montoUSD;
           });
           cuentasAgrupadas[c]=Object.entries(porProveedor)
