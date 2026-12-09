@@ -4401,8 +4401,14 @@ tr.muted td{color:#9A8E7D;font-style:italic}
 .tag{font-size:8px;font-style:normal;border:1px solid #D9D3CB;border-radius:3px;padding:0 3px;margin-left:4px}
 tr.subt td{font-weight:600;border-top:1px solid #D9D3CB}
 tr.res td{font-weight:700;background:#F7F5F3;border-top:1px solid #3D3D3D}
-tr.res.final td{background:#3D3D3D;color:#fff}
-tr.res.final .neg{color:#ffb3bf}
+/* La mayoría de los navegadores no imprimen el color de fondo salvo que
+   la persona tilde a mano "Gráficos de fondo" en el diálogo de impresión
+   (una opción del navegador que no se puede forzar desde la página) --
+   un fondo oscuro con texto blanco se volvía texto blanco invisible
+   sobre la hoja en blanco en ese caso. Texto bordeaux + doble filete en
+   vez de fondo invertido: se ve bien con o sin ese tilde. */
+tr.res.final td{font-weight:800;color:#AB1930;border-top:1.5px solid #3D3D3D;border-bottom:1.5px solid #3D3D3D}
+tr.res.final .neg{color:#AB1930}
 tr.margen td{font-size:9px;color:#9A8E7D;padding-top:1px}
 td.tot,th.tot{border-left:1px solid #D9D3CB;font-weight:600}
 td.pct,th.pct{color:#9A8E7D;width:60px}
