@@ -4162,18 +4162,20 @@ function eerrModeloComercial(area,cols,sinHijos){
   const contrib=ing.map((v,i)=>v-dir[i]);
   lineas.push({tipo:'resultado',label:'Contribución directa',vals:contrib,margen:true});
 
+  let indVals=null;
   if(!ocultarIndirectos){
     lineas.push({tipo:'seccion',label:'Gastos indirectos'});
     cuentasDe('ind',r=>!esImp(r));
     const ind=d=>d.indirectosRow;
-    lineas.push({tipo:'total',label:'Total gastos indirectos',vals:cols.map(c=>ind(c.d)?getAreaVal(ind(c.d),area):0),gasto:true});
+    indVals=cols.map(c=>ind(c.d)?getAreaVal(ind(c.d),area):0);
+    lineas.push({tipo:'total',label:'Total gastos indirectos',vals:indVals,gasto:true});
     lineas.push({tipo:'resultado',label:'Resultado antes de impuestos',vals:valsKey('resAntesRow'),margen:true});
     lineas.push({tipo:'seccion',label:'Impuestos'});
     cuentasDe('ind',esImp);
     lineas.push({tipo:'total',label:'Total impuestos',vals:valsKey('impuestosRow'),gasto:true});
     lineas.push({tipo:'resultado',label:'Resultado neto',vals:valsKey('resDespuesRow'),margen:true,final:true});
   }
-  return {lineas,ingresos:ing,staff:false};
+  return {lineas,ingresos:ing,dirVals:dir,indVals,staff:false};
 }
 
 async function eerrModeloStaff(area,cols){
@@ -4246,11 +4248,23 @@ function eerrPaginaHTML(area,periodo,cols,modelo,modoHoja){
     ?'Montos en USD. Egresos según la asignación de gastos indirectos por área de staff del Centro de Costos.'
     :(ST.role==='lideres'?'Montos en USD. Incluye solo gastos directos del área.':'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.');
   const logo=(document.querySelector('.tb-logo svg')||{}).outerHTML||'';
+  // Cuadrito de arriba (a pedido explícito): Ingresos / Egresos Directos
+  // / Egresos Indirectos de un vistazo, antes del detalle por rubro.
+  // Solo aplica a áreas comerciales -- las de staff no tienen ingresos
+  // ni separan directos/indirectos (ver eerrModeloStaff).
+  let kpis='';
+  if(!modelo.staff){
+    const dirTot=modelo.dirVals?sum(modelo.dirVals):0;
+    const tiles=[['Ingresos',ingTot,false],['Egresos Directos',dirTot,true]];
+    if(modelo.indVals) tiles.push(['Egresos Indirectos',sum(modelo.indVals),true]);
+    kpis=`<div class="kpis">${tiles.map(([label,v,gasto])=>`<div class="kpi"><div class="kpi-lbl">${label}</div><div class="kpi-val">${fmtCel(v,gasto)}</div></div>`).join('')}</div>`;
+  }
   return `<section class="page">
     <header>
       <div class="logo">${logo}</div>
       <div class="hd-r"><div class="kicker">Estado de Resultados · ${tipoArea}${resumen?' · Consolidado':''}</div><h1>${area}</h1><div class="per">${per} · USD</div></div>
     </header>
+    ${kpis}
     <table><thead><tr><th class="lbl"></th>${head}</tr></thead><tbody>${body}</tbody></table>
     <footer><span>${pie}</span><span>Emitido ${new Date().toLocaleDateString('es-AR')}</span></footer>
   </section>`;
@@ -4356,6 +4370,11 @@ tr.margen td{font-size:9px;color:#9A8E7D;padding-top:1px}
 td.tot,th.tot{border-left:1px solid #D9D3CB;font-weight:600}
 td.pct,th.pct{color:#9A8E7D;width:60px}
 .neg{color:#AB1930}
+.kpis{display:flex;gap:10px;margin-bottom:14px}
+.kpi{flex:1;background:#F7F5F3;border:1px solid #EDE8E1;border-radius:4px;padding:8px 12px}
+.kpi-lbl{font-size:8.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#9A8E7D;margin-bottom:3px}
+.kpi-val{font-family:'DM Mono',monospace;font-size:15px;font-weight:600;color:#3D3D3D}
+.kpi-val .neg{color:#AB1930}
 footer{display:flex;justify-content:space-between;gap:20px;margin-top:16px;padding-top:8px;border-top:1px solid #EDE8E1;font-size:8.5px;color:#9A8E7D}
 `;
 
