@@ -4317,7 +4317,7 @@ async function eerrDesgloseProveedor(area,periodo){
   const mesF=periodo==='__acum__'?'__consolidado__':periodo;
   const lineas=[];
   for(const {childName,label} of rubros){
-    const keyFn=/Representaci/i.test(label)?conceptoOProveedorChatIA:proveedorCanonicoChatIA;
+    const keyFn=/Representaci|Hardware/i.test(label)?conceptoOProveedorChatIA:proveedorCanonicoChatIA;
     const filas=await cargarProveedoresStaff(childName,mesF,keyFn,areaEsperada);
     if(!filas.length) continue;
     const total=filas.reduce((s,f)=>s+f.total,0);
@@ -6883,16 +6883,19 @@ function detalleDeConceptoChatIA(concepto){
   const m=/^(COMPRAS|PAGOS)\s+.+?\s+\d{1,6}-\d{2,8}\b\s*(.*)$/i.exec(concepto);
   return m?m[2].trim():'';
 }
-// Para "Gastos de Representación": a pedido explícito, importa DE QUÉ es
-// el gasto (el regalo/evento puntual), no a quién se le pagó -- un mismo
-// proveedor (ej. una casa de regalos) factura cosas totalmente distintas
-// cada vez, así que agrupar por proveedor (como el resto de los rubros)
-// no dice nada útil acá. Se agrupa por el texto libre del comprobante,
-// con el proveedor como respaldo si esa compra puntual no tiene detalle.
+// Para "Gastos de Representación" y "Gastos de Hardware": a pedido
+// explícito, importa DE QUÉ es el gasto (el regalo/evento puntual, o qué
+// artículo de hardware se compró), no a quién se le pagó -- un mismo
+// proveedor (ej. una casa de regalos, o una ferretería/tienda de
+// electrónica) factura cosas totalmente distintas cada vez, así que
+// agrupar por proveedor (como el resto de los rubros, donde sí importa
+// quién es -- ej. Bloomberg, Refinitiv) no dice nada útil acá. Se agrupa
+// por el texto libre del comprobante, con el proveedor como respaldo si
+// esa compra puntual no tiene detalle.
 function conceptoOProveedorChatIA(concepto){
   return detalleDeConceptoChatIA(concepto)||proveedorCanonicoChatIA(concepto);
 }
-const STAFF_RUBROS_POR_CONCEPTO=new Set(['Gastos de Representación Indirectos']);
+const STAFF_RUBROS_POR_CONCEPTO=new Set(['Gastos de Representación Indirectos','Gastos de Hardware Indirectos']);
 const NOTA_REPORTES_DISPONIBLES='Esto es la lista de reportes PDF que YA EXISTEN, generados de antemano (no datos para armar un resumen propio). "archivo" es la ruta del PDF publicado -- cuando el usuario pida "el reporte", "el PDF" o "mandame/pasame el informe" de un mes puntual, respondé con un link markdown [texto](archivo) a ESE archivo exacto (el mes más reciente de la lista si no especifica cuál), nunca generes un resumen armado con otras herramientas como si fuera el reporte.';
 async function ejecutarHerramientaChatIA(name,args){
   args=args||{};
