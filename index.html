@@ -2015,6 +2015,7 @@ function renderDetalle(){
     <div class="tc">
       <div class="tc-hd">Cuentas
         <div class="tc-hd-r">
+          <button class="export-btn" onclick="openImprimirEERRModal(ST.role==='lideres'?ST.area:'')"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 6V1.5h8V6M4 12H2.5a1 1 0 01-1-1V7a1 1 0 011-1h11a1 1 0 011 1v4a1 1 0 01-1 1H12M4 9.5h8v5H4z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>Imprimir EERR</button>
           <button class="export-btn" onclick="exportDetalle()"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 2v8M5 7l3 3 3-3M2 12v1a1 1 0 001 1h10a1 1 0 001-1v-1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Excel</button>
           <div class="search-wrap"><svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10.5 10.5l3 3" stroke-linecap="round"/></svg><input class="search-input" id="det-search" type="text" placeholder="Buscar cuenta…" autocomplete="off"/><div class="search-clear" id="det-search-clear" onclick="clearDetSearch()"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></div></div>
           <select class="filter-sel" id="det-tipo"><option>Todos los tipos</option><option>Facturación</option><option>Gastos directos</option>${ST.role==='lideres'?'':'<option>Gastos indirectos</option>'}</select>
@@ -3251,7 +3252,7 @@ function renderGastosArea(){
   const label=ST.consolidado?'Consolidado':mes;
   return`<div class="sec-hd"><div class="sec-title">Áreas de Staff</div><div class="sec-sub">${label} · Gastos indirectos por rubro, cada área de staff · USD</div></div>
     <div class="tc">
-      <div class="tc-hd">Rubros<div class="tc-hd-r"><span>USD</span></div></div>
+      <div class="tc-hd">Rubros<div class="tc-hd-r"><button class="export-btn" onclick="openImprimirEERRModal('Back Office')"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 6V1.5h8V6M4 12H2.5a1 1 0 01-1-1V7a1 1 0 011-1h11a1 1 0 011 1v4a1 1 0 01-1 1H12M4 9.5h8v5H4z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>Imprimir EERR</button><span>USD</span></div></div>
       <div id="gastos-area-wrap">${buildGastosAreaTableHTML()}</div>
     </div>`;
 }
@@ -3459,6 +3460,290 @@ function openAjusteModal(rubro,year,mes,cellV){
 }
 function closeAjusteModal(){
   document.getElementById('ajuste-modal-overlay')?.remove();
+}
+
+// ── IMPRIMIR EERR POR ÁREA ──────────────────────────────────────
+// Formato de impresión (A4) del Estado de Resultados de un área. Las
+// áreas comerciales (Mesa, FAs, Banca Corporativa, Banca Privada) llevan
+// Ingresos → Gastos directos → Contribución directa → Gastos indirectos →
+// Resultado antes de impuestos → Impuestos → Resultado neto (un líder de
+// área corta en Contribución directa, mismo criterio que buildAgg). Las
+// áreas de staff (STAFF_AREAS) no tienen ingresos propios: solo sus
+// egresos por rubro (mismos montos que la pestaña "Áreas de Staff",
+// incluido el fallback al mayor contable para las cuentas que el EERR no
+// desglosa por área). Período: un mes (con % s/ ingresos) o acumulado con
+// apertura mensual (una columna por mes + Total, en apaisado). Se imprime
+// desde un iframe oculto (no window.open) para que no lo frene el
+// bloqueador de popups después de los await del mayor contable.
+function eerrAreasDisponibles(){
+  if(ST.role==='lideres') return {comerciales:[ST.area],staff:[]};
+  return {comerciales:[...TODAS_AREAS],staff:[...STAFF_AREAS]};
+}
+function openImprimirEERRModal(areaPre){
+  const {comerciales,staff}=eerrAreasDisponibles();
+  const mesActual=ST.consolidado?'__acum__':(ST.currentMes||ST.meses[0]);
+  const optsArea=[
+    ...(comerciales.length+staff.length>1?['<option value="__todas__">Todas las áreas (una hoja por área)</option>']:[]),
+    `<optgroup label="Áreas comerciales">${comerciales.map(a=>`<option${a===areaPre?' selected':''}>${a}</option>`).join('')}</optgroup>`,
+    ...(staff.length?[`<optgroup label="Áreas de staff">${staff.map(a=>`<option${a===areaPre?' selected':''}>${a}</option>`).join('')}</optgroup>`]:[]),
+  ].join('');
+  const optsMes=[
+    `<option value="__acum__"${mesActual==='__acum__'?' selected':''}>Acumulado ${ST.meses[0]}–${ST.meses[ST.meses.length-1]} (apertura mensual)</option>`,
+    ...ST.meses.map(m=>`<option${m===mesActual?' selected':''}>${m}</option>`),
+  ].join('');
+  const sel='width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-family:\'DM Sans\',sans-serif;font-size:13px;color:var(--grafito);background:#fff';
+  const lbl='display:block;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:0 0 6px';
+  const html=`<div id="eerr-print-overlay" onclick="if(event.target===this)closeImprimirEERRModal()" style="position:fixed;inset:0;z-index:1000;background:rgba(61,61,61,.55);display:flex;align-items:center;justify-content:center;padding:20px">
+    <div style="background:var(--surface);border-radius:12px;max-width:420px;width:100%;box-shadow:0 12px 40px rgba(0,0,0,.25)">
+      <div style="padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+        <div style="font-size:13px;font-weight:700;color:var(--grafito)">Imprimir EERR por área</div>
+        <span onclick="closeImprimirEERRModal()" style="cursor:pointer;font-size:20px;color:var(--muted);line-height:1;padding:2px 6px">×</span>
+      </div>
+      <div style="padding:18px 20px;display:flex;flex-direction:column;gap:14px">
+        <div><label style="${lbl}">Área</label><select id="eerr-print-area" style="${sel}">${optsArea}</select></div>
+        <div><label style="${lbl}">Período</label><select id="eerr-print-mes" style="${sel}">${optsMes}</select></div>
+        <div id="eerr-print-msg" style="font-size:11px;color:var(--muted);min-height:14px"></div>
+      </div>
+      <div style="padding:12px 20px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px">
+        <button class="export-btn" onclick="closeImprimirEERRModal()">Cancelar</button>
+        <button id="eerr-print-go" onclick="imprimirEERRDesdeModal()" style="background:var(--bordeaux);color:#fff;border:none;border-radius:5px;padding:6px 14px;font-family:'DM Sans',sans-serif;font-size:12px;font-weight:600;cursor:pointer">Imprimir</button>
+      </div>
+    </div>
+  </div>`;
+  closeImprimirEERRModal();
+  document.body.insertAdjacentHTML('beforeend',html);
+}
+function closeImprimirEERRModal(){
+  document.getElementById('eerr-print-overlay')?.remove();
+}
+async function imprimirEERRDesdeModal(){
+  const area=document.getElementById('eerr-print-area').value;
+  const periodo=document.getElementById('eerr-print-mes').value;
+  const btn=document.getElementById('eerr-print-go');
+  const msg=document.getElementById('eerr-print-msg');
+  const {comerciales,staff}=eerrAreasDisponibles();
+  const areas=area==='__todas__'?[...comerciales,...staff]:[area];
+  btn.disabled=true;btn.style.opacity='.6';
+  if(areas.some(a=>STAFF_AREAS.includes(a))) msg.textContent='Armando el EERR (puede tardar unos segundos si tiene que leer el mayor contable)…';
+  try{
+    await imprimirEERRAreas(areas,periodo);
+    closeImprimirEERRModal();
+  }catch(e){
+    console.error('Imprimir EERR:',e);
+    msg.style.color='var(--bordeaux)';
+    msg.textContent='No se pudo armar el EERR: '+(e&&e.message||e);
+    btn.disabled=false;btn.style.opacity='';
+  }
+}
+
+// Columnas del período: un mes → [{mes,d}]; acumulado → un {mes,d} por
+// mes cargado (el Total se suma aparte).
+function eerrColumnas(periodo){
+  const meses=periodo==='__acum__'?ST.meses:[periodo];
+  return meses.map(m=>({mes:m,d:ST.mesData[m]})).filter(c=>c.d);
+}
+// Misma regla de match que getConsolidadoDetalle: secciones por
+// _kind+_seclabel, cuentas por número + nombre.
+function eerrFindRow(d,ref){
+  if(!d||!ref) return null;
+  if(ref._kind==='section'||ref._kind==='subsection')
+    return d.annotated.find(r=>r._kind===ref._kind&&r._seclabel===ref._seclabel)||null;
+  return d.annotated.find(r=>r._num===ref._num&&r._nom===ref._nom)
+      ||d.annotated.find(r=>r._nom===ref._nom)||null;
+}
+
+function eerrModeloComercial(area,cols){
+  const base=cols.length>1?getConsolidadoDetalle():cols[0].d;
+  const rows=base.annotated;
+  const ocultarIndirectos=ST.role==='lideres';
+  const IMP=new Set(['Ingresos brutos','Impuestos Ley 25413','IIGG','IVA No Computable','Imp. Bs. Part. Accionaria','Impuesto a los Sellos','Impuestos Municipales, Tasas','Otros impuestos'].map(normSearch));
+  const esImp=r=>IMP.has(normSearch(r._nom));
+  const valsDe=ref=>cols.map(c=>{const r=eerrFindRow(c.d,ref);return r?getAreaVal(r,area):0;});
+  const valsKey=key=>cols.map(c=>c.d[key]?getAreaVal(c.d[key],area):0);
+  const noCero=v=>v.some(x=>Math.abs(x)>=0.5);
+  const esCuenta=r=>r._kind==='account'||r._kind==='subaccount';
+  const lineas=[];
+  const cuentasDe=(tipo,filtro)=>{
+    rows.filter(r=>esCuenta(r)&&r._tipo===tipo&&!r._child&&filtro(r)).forEach(r=>{
+      if(area!=='Mesa'&&CUENTAS_OCULTAS_NO_MESA.includes(r._nom.trim())) return;
+      const v=valsDe(r);
+      if(!noCero(v)) return;
+      const muted=r._muted||/ya\s+descontado|incluido\s+fac\.?\s*mesa/i.test(r._allNotes||r._note||'');
+      lineas.push({tipo:muted?'muted':'linea',label:r._nom,vals:v,gasto:tipo!=='ing'});
+      // Hijos: solo si el padre se abre en 2+ cuentas con monto para esta
+      // área (ej. FAs + Mza) -- con una sola, el hijo repetiría el número.
+      if(r._parent&&!PARENTS_SIN_DESPLEGABLE.has(r._nom)){
+        const hijos=rows.filter(h=>h._child&&h._parentId===r._parentId)
+          .map(h=>({h,v:valsDe(h)})).filter(x=>noCero(x.v));
+        if(hijos.length>=2) hijos.forEach(({h,v})=>lineas.push({tipo:'hijo',label:h._nom,vals:v,gasto:tipo!=='ing'}));
+      }
+    });
+  };
+  const secRow=tipo=>rows.find(r=>r._kind==='section'&&r._tipo===tipo);
+
+  lineas.push({tipo:'seccion',label:'Ingresos'});
+  cuentasDe('ing',()=>true);
+  const ing=secRow('ing')?valsDe(secRow('ing')):cols.map(()=>0);
+  lineas.push({tipo:'total',label:'Total ingresos',vals:ing});
+
+  lineas.push({tipo:'seccion',label:'Gastos directos'});
+  cuentasDe('dir',()=>true);
+  const dir=secRow('dir')?valsDe(secRow('dir')):cols.map(()=>0);
+  lineas.push({tipo:'total',label:'Total gastos directos',vals:dir,gasto:true});
+  const contrib=ing.map((v,i)=>v-dir[i]);
+  lineas.push({tipo:'resultado',label:'Contribución directa',vals:contrib,margen:true});
+
+  if(!ocultarIndirectos){
+    lineas.push({tipo:'seccion',label:'Gastos indirectos'});
+    cuentasDe('ind',r=>!esImp(r));
+    const ind=d=>d.indirectosRow;
+    lineas.push({tipo:'total',label:'Total gastos indirectos',vals:cols.map(c=>ind(c.d)?getAreaVal(ind(c.d),area):0),gasto:true});
+    lineas.push({tipo:'resultado',label:'Resultado antes de impuestos',vals:valsKey('resAntesRow'),margen:true});
+    lineas.push({tipo:'seccion',label:'Impuestos'});
+    cuentasDe('ind',esImp);
+    lineas.push({tipo:'total',label:'Total impuestos',vals:valsKey('impuestosRow'),gasto:true});
+    lineas.push({tipo:'resultado',label:'Resultado neto',vals:valsKey('resDespuesRow'),margen:true,final:true});
+  }
+  return {lineas,ingresos:ing,staff:false};
+}
+
+async function eerrModeloStaff(area,cols){
+  const rowTotal=row=>TODAS_AREAS.reduce((s,a)=>s+getAreaVal(row,a),0);
+  const lineas=[{tipo:'seccion',label:'Ingresos'},{tipo:'nota',label:'Área de staff — sin ingresos propios'},{tipo:'seccion',label:'Egresos'}];
+  const total=cols.map(()=>0);
+  for(const rubro of Object.keys(STAFF_SUFIJO_HIJO)){
+    const child=STAFF_SUFIJO_HIJO[rubro][area];
+    if(!child) continue;
+    const vals=await Promise.all(cols.map(async c=>{
+      const r=c.d.annotated.find(x=>x._nom&&x._nom.trim()===child);
+      if(r) return rowTotal(r);
+      const filas=await cargarProveedoresStaff(child,c.mes,null,area);
+      return filas.reduce((s,f)=>s+f.total,0);
+    }));
+    if(!vals.some(v=>Math.abs(v)>=0.5)) continue;
+    vals.forEach((v,i)=>total[i]+=v);
+    lineas.push({tipo:'linea',label:STAFF_RUBRO_LABEL[rubro]||rubro,vals,gasto:true});
+  }
+  lineas.push({tipo:'resultado',label:'Total egresos del área',vals:total.map(v=>-v),final:true});
+  return {lineas,totalEgresos:total,staff:true};
+}
+
+function eerrPaginaHTML(area,periodo,cols,modelo){
+  const acum=cols.length>1;
+  const sum=a=>a.reduce((s,v)=>s+v,0);
+  const n0=v=>new Intl.NumberFormat('es-AR',{maximumFractionDigits:0}).format(Math.round(v));
+  // Gastos (vienen positivos del sheet) entre paréntesis; resultados con
+  // su signo real, negativos también entre paréntesis y en bordeaux.
+  const fmtCel=(v,gasto)=>{
+    if(!v||Math.abs(v)<0.5) return '—';
+    if(gasto) return `(${n0(Math.abs(v))})`;
+    return v<0?`<span class="neg">(${n0(Math.abs(v))})</span>`:n0(v);
+  };
+  const ingTot=modelo.staff?null:sum(modelo.ingresos);
+  const egrTot=modelo.staff?sum(modelo.totalEgresos):null;
+  const pctCol=!acum;
+  const pctDe=(l,v)=>{
+    if(modelo.staff) return egrTot?`${(Math.abs(v)/egrTot*100).toFixed(1)}%`:'—';
+    return ingTot>0?`${(v/ingTot*100).toFixed(1)}%`:'—';
+  };
+  const ncols=(acum?cols.length+1:1)+(pctCol?1:0);
+  const head=acum
+    ?cols.map(c=>`<th>${c.mes.slice(0,3)}</th>`).join('')+'<th class="tot">Total</th>'
+    :`<th>${cols[0].mes}</th>`+(pctCol?`<th class="pct">${modelo.staff?'% s/ total':'% s/ ingr.'}</th>`:'');
+  const body=modelo.lineas.map(l=>{
+    if(l.tipo==='seccion') return `<tr class="sec"><td colspan="${ncols+1}">${l.label}</td></tr>`;
+    if(l.tipo==='nota') return `<tr class="nota"><td colspan="${ncols+1}">${l.label}</td></tr>`;
+    const tot=sum(l.vals);
+    const celdas=acum
+      ?l.vals.map(v=>`<td>${fmtCel(v,l.gasto)}</td>`).join('')+`<td class="tot">${fmtCel(tot,l.gasto)}</td>`
+      :`<td>${fmtCel(tot,l.gasto)}</td>`+(pctCol?`<td class="pct">${pctDe(l,tot)}</td>`:'');
+    const cls={linea:'',hijo:'hijo',muted:'muted',total:'subt',resultado:l.final?'res final':'res'}[l.tipo];
+    let fila=`<tr class="${cls}"><td>${l.label}${l.tipo==='muted'?' <span class="tag">ya descontado</span>':''}</td>${celdas}</tr>`;
+    if(acum&&l.margen&&!modelo.staff){
+      const m=l.vals.map((v,i)=>`<td>${modelo.ingresos[i]>0?(v/modelo.ingresos[i]*100).toFixed(1)+'%':'—'}</td>`).join('')+`<td class="tot">${ingTot>0?(tot/ingTot*100).toFixed(1)+'%':'—'}</td>`;
+      fila+=`<tr class="margen"><td>Margen</td>${m}</tr>`;
+    }
+    return fila;
+  }).join('');
+  const per=acum?`Acumulado ${cols[0].mes} – ${cols[cols.length-1].mes} 2026`:`${cols[0].mes} 2026`;
+  const tipoArea=modelo.staff?'Área de staff':'Área comercial';
+  const pie=modelo.staff
+    ?'Montos en USD. Egresos según la asignación de gastos indirectos por área de staff del Centro de Costos.'
+    :(ST.role==='lideres'?'Montos en USD. Incluye solo gastos directos del área.':'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.');
+  const logo=(document.querySelector('.tb-logo svg')||{}).outerHTML||'';
+  return `<section class="page">
+    <header>
+      <div class="logo">${logo}</div>
+      <div class="hd-r"><div class="kicker">Estado de Resultados · ${tipoArea}</div><h1>${area}</h1><div class="per">${per} · USD</div></div>
+    </header>
+    <table><thead><tr><th class="lbl"></th>${head}</tr></thead><tbody>${body}</tbody></table>
+    <footer><span>${pie}</span><span>Emitido ${new Date().toLocaleDateString('es-AR')}</span></footer>
+  </section>`;
+}
+
+const EERR_PRINT_CSS=`
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap');
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'DM Sans',Helvetica,Arial,sans-serif;color:#3D3D3D;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{page-break-after:always;break-after:page;padding:2mm 0}
+.page:last-child{page-break-after:auto;break-after:auto}
+header{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #AB1930;padding-bottom:10px;margin-bottom:14px}
+.logo svg{height:30px;width:auto;display:block}
+.hd-r{text-align:right}
+.kicker{font-size:9px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#9A8E7D}
+h1{font-size:20px;font-weight:700;line-height:1.15;margin:2px 0}
+.per{font-size:10.5px;color:#9A8E7D}
+table{width:100%;border-collapse:collapse;font-size:10.5px}
+th{font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#9A8E7D;text-align:right;padding:4px 6px;border-bottom:1px solid #D9D3CB}
+td{padding:3.5px 6px;text-align:right;font-family:'DM Mono',monospace;font-size:10px;white-space:nowrap}
+td:first-child{text-align:left;font-family:'DM Sans',sans-serif;font-size:10.5px;white-space:normal}
+tr{break-inside:avoid}
+tr.sec td{padding-top:12px;font-family:'DM Sans',sans-serif;font-size:9px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#AB1930;border-bottom:1px solid #EDE8E1}
+tr.nota td{font-style:italic;color:#9A8E7D;padding:5px 6px}
+tr.hijo td:first-child{padding-left:20px;color:#6b6b6b;font-size:10px}
+tr.hijo td{color:#6b6b6b}
+tr.muted td{color:#9A8E7D;font-style:italic}
+.tag{font-size:8px;font-style:normal;border:1px solid #D9D3CB;border-radius:3px;padding:0 3px;margin-left:4px}
+tr.subt td{font-weight:600;border-top:1px solid #D9D3CB}
+tr.res td{font-weight:700;background:#F7F5F3;border-top:1px solid #3D3D3D}
+tr.res.final td{background:#3D3D3D;color:#fff}
+tr.res.final .neg{color:#ffb3bf}
+tr.margen td{font-size:9px;color:#9A8E7D;padding-top:1px}
+td.tot,th.tot{border-left:1px solid #D9D3CB;font-weight:600}
+td.pct,th.pct{color:#9A8E7D;width:60px}
+.neg{color:#AB1930}
+footer{display:flex;justify-content:space-between;gap:20px;margin-top:16px;padding-top:8px;border-top:1px solid #EDE8E1;font-size:8.5px;color:#9A8E7D}
+`;
+
+async function imprimirEERRAreas(areas,periodo){
+  const cols=eerrColumnas(periodo);
+  if(!cols.length) throw new Error('no hay datos cargados para ese período');
+  const paginas=[];
+  for(const a of areas){
+    const modelo=STAFF_AREAS.includes(a)?await eerrModeloStaff(a,cols):eerrModeloComercial(a,cols);
+    paginas.push(eerrPaginaHTML(a,periodo,cols,modelo));
+  }
+  const apaisado=cols.length>1;
+  const titulo=`EERR ${areas.length>1?'por área':areas[0]} - ${periodo==='__acum__'?'Acumulado':periodo} 2026`;
+  const doc=`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${titulo}</title>
+    <style>${EERR_PRINT_CSS}@page{size:A4 ${apaisado?'landscape':'portrait'};margin:12mm 12mm 10mm}</style></head>
+    <body>${paginas.join('')}</body></html>`;
+  document.getElementById('eerr-print-frame')?.remove();
+  const fr=document.createElement('iframe');
+  fr.id='eerr-print-frame';
+  fr.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+  document.body.appendChild(fr);
+  const w=fr.contentWindow;
+  w.document.open();w.document.write(doc);w.document.close();
+  // El título del iframe es el nombre sugerido al "Guardar como PDF" en
+  // algunos navegadores; el de la página padre en otros -- se cambian los dos.
+  const tituloPrev=document.title;
+  document.title=titulo;
+  try{ await Promise.race([w.document.fonts.ready,new Promise(r=>setTimeout(r,2500))]); }catch(e){}
+  await new Promise(r=>setTimeout(r,150));
+  w.focus();
+  w.print();
+  setTimeout(()=>{document.title=tituloPrev;},1000);
 }
 
 // ── Popup con el texto completo de una nota de cuenta (columna "Notas") ──
