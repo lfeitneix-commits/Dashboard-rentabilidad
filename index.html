@@ -3556,6 +3556,17 @@ function buscarCuentaTruncada(ledgerMes,childName,mes,areaEsperada){
 // otra cuenta de ese mismo mes reusa el mismo detalle ya parseado.
 async function cargarProveedoresStaff(childName,mesF,keyFn,areaEsperada){
   keyFn=keyFn||proveedorCanonicoChatIA;
+  // Solo se juntan "detalles" (texto libre del comprobante) cuando se
+  // agrupa por PROVEEDOR -- si ya se agrupa por concepto (Representación/
+  // Hardware), el detalle ES la clave, repetirlo en la etiqueta no suma
+  // nada. Sirve para que un proveedor recurrente (ej. "NYSE MARKET INC")
+  // quede en una sola fila con su total real, pero mostrando de dónde
+  // sale ese total (ej. "07-2026, 08-2026 +8 más") -- sin esto, agrupar
+  // por detalle en vez de por proveedor fragmentaba a un mismo proveedor
+  // en una fila por mes, ilegible (visto en vivo en "Servicios
+  // Contratados": NYSE/Quantex partidos en filas sueltas con solo la
+  // fecha como "proveedor").
+  const conDetalle=keyFn===proveedorCanonicoChatIA;
   const meses=mesF==='__consolidado__'?ST.meses:[mesF];
   const porMes=await Promise.all(meses.map(async m=>{
     if(!(m in ST.staffMepCache)) ST.staffMepCache[m]=await mepDeChatIA(m);
@@ -3565,14 +3576,33 @@ async function cargarProveedoresStaff(childName,mesF,keyFn,areaEsperada){
     return buscarCuentaTruncada(ST.staffLedgerCache[m],childName,m,areaEsperada);
   }));
   const porProveedor={};
+  const detallesPorProveedor={};
   porMes.forEach(movs=>(movs||[]).forEach(mv=>{
     const prov=keyFn(mv.concepto);
     porProveedor[prov]=(porProveedor[prov]||0)+mv.montoUSD;
+    if(conDetalle){
+      const det=detalleDeConceptoChatIA(mv.concepto);
+      if(det){
+        if(!detallesPorProveedor[prov]) detallesPorProveedor[prov]=[];
+        if(!detallesPorProveedor[prov].includes(det)) detallesPorProveedor[prov].push(det);
+      }
+    }
   }));
   return Object.entries(porProveedor)
-    .map(([proveedor,total])=>({proveedor,total}))
+    .map(([proveedor,total])=>({proveedor,total,detalles:detallesPorProveedor[proveedor]||null}))
     .filter(f=>Math.abs(f.total)>0.5)
     .sort((a,b)=>Math.abs(b.total)-Math.abs(a.total));
+}
+// Etiqueta de un proveedor para mostrar, con hasta 2 detalles reales
+// (ej. "NYSE MARKET INC (07-2026, 08-2026 +8 más)") -- mismo criterio ya
+// usado en los reportes PDF (agruparPorProveedor/detalleDeConcepto en
+// extract_data.js), portado acá para el desplegable en vivo.
+function etiquetaConDetalle(f){
+  if(!f.detalles||!f.detalles.length) return f.proveedor;
+  const MAX=2;
+  const principales=f.detalles.slice(0,MAX).join(', ');
+  const resto=f.detalles.length>MAX?` +${f.detalles.length-MAX} más`:'';
+  return `${f.proveedor} (${principales}${resto})`;
 }
 // Total real (sumando mayor contable) de una cuenta que no tiene fila
 // propia en el EERR anotado -- ver uso en buildGastosAreaTableHTML(). Cache
@@ -3613,13 +3643,14 @@ async function cargarProveedoresStaffRubro(rubroNombre,mesF){
   const porProveedor={};
   porArea.forEach(([sa,filas])=>{
     filas.forEach(f=>{
-      if(!porProveedor[f.proveedor]) porProveedor[f.proveedor]={areas:{},total:0};
+      if(!porProveedor[f.proveedor]) porProveedor[f.proveedor]={areas:{},total:0,detalles:[]};
       porProveedor[f.proveedor].areas[sa]=f.total;
       porProveedor[f.proveedor].total+=f.total;
+      (f.detalles||[]).forEach(d=>{if(!porProveedor[f.proveedor].detalles.includes(d))porProveedor[f.proveedor].detalles.push(d);});
     });
   });
   return Object.entries(porProveedor)
-    .map(([proveedor,v])=>({proveedor,areas:v.areas,total:v.total}))
+    .map(([proveedor,v])=>({proveedor,areas:v.areas,total:v.total,detalles:v.detalles}))
     .sort((a,b)=>Math.abs(b.total)-Math.abs(a.total));
 }
 // Fila(s) expandida(s) de un rubro abierto -- si todavía no está en
@@ -3657,7 +3688,7 @@ function renderStaffRubroExpandido(rubroNombre,mesF,colspan,celdas){
       return `<td class="r">${v?fmtD(v):'—'}</td>`;
     }).join('');
     return `<tr class="row-child">
-      <td class="indent">${escHtml(p.proveedor)}</td>
+      <td class="indent">${escHtml(etiquetaConDetalle(p))}</td>
       ${cells}
       <td class="r" style="font-weight:600">${fmtD(p.total)}</td>
     </tr>`;
@@ -4317,12 +4348,12 @@ async function eerrDesgloseProveedor(area,periodo){
   const mesF=periodo==='__acum__'?'__consolidado__':periodo;
   const lineas=[];
   for(const {childName,label} of rubros){
-    const keyFn=/Representaci|Hardware|Servicios Contratados/i.test(label)?conceptoOProveedorChatIA:proveedorCanonicoChatIA;
+    const keyFn=/Representaci|Hardware/i.test(label)?conceptoOProveedorChatIA:proveedorCanonicoChatIA;
     const filas=await cargarProveedoresStaff(childName,mesF,keyFn,areaEsperada);
     if(!filas.length) continue;
     const total=filas.reduce((s,f)=>s+f.total,0);
     lineas.push({tipo:'rubro',label,total});
-    filas.forEach(f=>lineas.push({tipo:'proveedor',label:f.proveedor,total:f.total}));
+    filas.forEach(f=>lineas.push({tipo:'proveedor',label:etiquetaConDetalle(f),total:f.total}));
   }
   return lineas;
 }
@@ -6883,16 +6914,21 @@ function detalleDeConceptoChatIA(concepto){
   const m=/^(COMPRAS|PAGOS)\s+.+?\s+\d{1,6}-\d{2,8}\b\s*(.*)$/i.exec(concepto);
   return m?m[2].trim():'';
 }
-// Para "Gastos de Representación", "Gastos de Hardware" y "Servicios
-// Contratados": a pedido explícito, importa DE QUÉ es el gasto (el
-// regalo/evento puntual, el artículo de hardware, o el servicio
-// puntual), no a quién se le pagó -- se agrupa por el texto libre del
-// comprobante, con el proveedor como respaldo si esa compra puntual no
-// tiene detalle.
+// Para "Gastos de Representación" y "Gastos de Hardware": a pedido
+// explícito, importa DE QUÉ es el gasto (el regalo/evento puntual, o el
+// artículo de hardware), no a quién se le pagó -- se agrupa por el
+// texto libre del comprobante, con el proveedor como respaldo si esa
+// compra puntual no tiene detalle.
+// "Servicios Contratados" se probó con este mismo criterio y se revirtió
+// (a pedido): ahí el "detalle" de muchas líneas es solo un período suelto
+// ("07-2026", "Ene-Mar") sin nombre de proveedor -- agrupar por eso
+// fragmentaba un mismo proveedor recurrente (ej. NYSE, Quantex) en una
+// fila por mes, ilegible, en vez de un total consolidado. Para ese rubro
+// se sigue agrupando por proveedor (ver STAFF_RUBROS_POR_CONCEPTO).
 function conceptoOProveedorChatIA(concepto){
   return detalleDeConceptoChatIA(concepto)||proveedorCanonicoChatIA(concepto);
 }
-const STAFF_RUBROS_POR_CONCEPTO=new Set(['Gastos de Representación Indirectos','Gastos de Hardware Indirectos','Servicios Contratados Indirectos']);
+const STAFF_RUBROS_POR_CONCEPTO=new Set(['Gastos de Representación Indirectos','Gastos de Hardware Indirectos']);
 const NOTA_REPORTES_DISPONIBLES='Esto es la lista de reportes PDF que YA EXISTEN, generados de antemano (no datos para armar un resumen propio). "archivo" es la ruta del PDF publicado -- cuando el usuario pida "el reporte", "el PDF" o "mandame/pasame el informe" de un mes puntual, respondé con un link markdown [texto](archivo) a ESE archivo exacto (el mes más reciente de la lista si no especifica cuál), nunca generes un resumen armado con otras herramientas como si fuera el reporte.';
 async function ejecutarHerramientaChatIA(name,args){
   args=args||{};
