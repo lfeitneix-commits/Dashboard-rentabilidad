@@ -6989,16 +6989,34 @@ async function mayorContableChatIA(mes,mep){
 // de comprobante/factura y cualquier prefijo "TC: NNNN" para poder sumar
 // por nombre real.
 function proveedorCanonicoChatIA(concepto){
+  // NYSE y GitHub (con sus variantes mal tipeadas "GIBHUB"/"GIBHUD"
+  // vistas en vivo) se normalizan SIEMPRE a su nombre real, matchee o no
+  // el regex de comprobante de abajo -- sin esto, la misma reversa
+  // ("COMPRAS NYSE MARKET INC 0", sin comprobante real) quedaba como su
+  // propia fila suelta en vez de netearse contra el cargo que corrige.
+  if(/nyse/i.test(concepto)) return 'NYSE';
+  if(/git\s*hub|gib\s*hu[bd]/i.test(concepto)) return 'GitHub';
   const m=/^(COMPRAS|PAGOS)\s+(.+?)\s+\d{1,6}-\d{2,8}\b/i.exec(concepto);
   // Si no hay comprobante real con el formato de arriba (ej. el número
   // quedó cortado por el límite de ancho de la celda en el export CSV, o
   // lo que sigue al número es una FECHA "16-06" pegada a la palabra
-  // siguiente sin espacio, que no cuenta como límite de palabra), el
-  // fallback SOLO saca "COMPRAS/PAGOS" y el marcador "TC: NNNN" sueltos --
-  // antes se borraba TODO desde "TC:" hasta el final, lo que dejaba un
-  // "PAGOS" pelado sin ningún dato real (visto en vivo: "Suscripciones
-  // Mesa" juntando ahí adentro GitHub, OpenAI y otros proveedores
-  // distintos bajo la misma fila genérica).
+  // siguiente sin espacio, que no cuenta como límite de palabra), antes de
+  // caer al texto crudo entero se chequea al menos de qué TIPO de gasto
+  // es (IA, Trading) -- deja de mostrar una sola fila "PAGOS"/texto
+  // larguísimo sin info real cuando esto ya alcanza para identificarlo
+  // (ver desglose manual armado con contabilidad para "Suscripciones
+  // Mesa": 92% del rubro era Trading o IA).
+  if(!m){
+    const tieneTrading=/trading/i.test(concepto);
+    const tieneIA=/\bia\b|suscrip ia|gastos ia/i.test(concepto);
+    if(tieneIA&&tieneTrading) return 'IA / Trading';
+    if(tieneTrading) return 'Trading';
+    if(tieneIA) return 'IA';
+  }
+  // Fallback final (sin proveedor ni tipo de gasto reconocible): SOLO saca
+  // "COMPRAS/PAGOS" y el marcador "TC: NNNN" sueltos -- antes se borraba
+  // TODO desde "TC:" hasta el final, lo que dejaba un "PAGOS" pelado sin
+  // ningún dato real.
   const nombre=m?m[2].trim():(concepto
     .replace(/^(COMPRAS|PAGOS)\s+/i,'')
     .replace(/\bTC:\s*\d+\s*/i,'')
