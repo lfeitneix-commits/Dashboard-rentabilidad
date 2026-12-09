@@ -4280,7 +4280,18 @@ function eerrRubrosDirectosDe(area){
     if(/^Sueldos y CS/.test(parent)) return;
     if(vistoParent.has(parent)) return;
     vistoParent.add(parent);
-    out.push({childName:child,label:parent.replace(/\s*(Directos?|Indirectos?)$/,'')});
+    const childNames=[child];
+    // FAs no tiene cuenta propia en el mayor contable para estos 4
+    // rubros (MZA_SPLIT_PARENTS) -- esos gastos quedan cargados bajo
+    // "... Mza" (misma cuenta que ya suma la tabla principal del EERR
+    // para FAs, ver esHijoFAsOMza) -- sin esto, el desglose por
+    // proveedor de FAs quedaba siempre vacío en esos 4 rubros aunque la
+    // tabla principal sí mostrara un total.
+    if(area==='FAs'&&MZA_SPLIT_PARENTS.has(parent)){
+      const hermanoMza=child.replace(new RegExp(' '+sufijo+'$'),' Mza');
+      if(CHILD_TO_PARENT[hermanoMza]) childNames.push(hermanoMza);
+    }
+    out.push({childNames,label:parent.replace(/\s*(Directos?|Indirectos?)$/,'')});
   });
   return out;
 }
@@ -4288,7 +4299,7 @@ async function eerrDesgloseProveedor(area,periodo){
   const esStaff=STAFF_AREAS.includes(area);
   const rubros=esStaff
     ?Object.keys(STAFF_SUFIJO_HIJO).filter(r=>r!=='Sueldos y CS Indirectos'&&STAFF_SUFIJO_HIJO[r][area])
-      .map(r=>({childName:STAFF_SUFIJO_HIJO[r][area],label:STAFF_RUBRO_LABEL[r]||r}))
+      .map(r=>({childNames:[STAFF_SUFIJO_HIJO[r][area]],label:STAFF_RUBRO_LABEL[r]||r}))
     :eerrRubrosDirectosDe(area);
   const areaEsperada=esStaff?area:undefined;
   // "Acumulado" en esta vista EERR usa el sentinel '__acum__'; el que
@@ -4297,9 +4308,25 @@ async function eerrDesgloseProveedor(area,periodo){
   // mes llamado "__acum__" y el desglose quedaba siempre vacío.
   const mesF=periodo==='__acum__'?'__consolidado__':periodo;
   const lineas=[];
-  for(const {childName,label} of rubros){
+  for(const {childNames,label} of rubros){
     const keyFn=/Representaci|Hardware/i.test(label)?conceptoOProveedorChatIA:proveedorCanonicoChatIA;
-    const filas=await cargarProveedoresStaff(childName,mesF,keyFn,areaEsperada);
+    // Normalmente un solo childName -- más de uno solo pasa para FAs en
+    // los 4 rubros de MZA_SPLIT_PARENTS (ver eerrRubrosDirectosDe), donde
+    // hay que sumar "... FAs" y "... Mza" como un solo proveedor real si
+    // coinciden (ej. el mismo NYSE facturándole a ambas cuentas).
+    const porProveedor={};
+    for(const childName of childNames){
+      const filas=await cargarProveedoresStaff(childName,mesF,keyFn,areaEsperada);
+      filas.forEach(f=>{
+        if(!porProveedor[f.proveedor]) porProveedor[f.proveedor]={total:0,detalles:[]};
+        porProveedor[f.proveedor].total+=f.total;
+        (f.detalles||[]).forEach(d=>{if(!porProveedor[f.proveedor].detalles.includes(d))porProveedor[f.proveedor].detalles.push(d);});
+      });
+    }
+    const filas=Object.entries(porProveedor)
+      .map(([proveedor,v])=>({proveedor,total:v.total,detalles:v.detalles.length?v.detalles:null}))
+      .filter(f=>Math.abs(f.total)>0.5)
+      .sort((a,b)=>Math.abs(b.total)-Math.abs(a.total));
     if(!filas.length) continue;
     const total=filas.reduce((s,f)=>s+f.total,0);
     lineas.push({tipo:'rubro',label,total});
