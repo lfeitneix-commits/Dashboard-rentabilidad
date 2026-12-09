@@ -4134,7 +4134,7 @@ function eerrModeloComercial(area,cols){
       lineas.push({tipo:muted?'muted':'linea',label:r._nom,vals:v,gasto:tipo!=='ing'});
       // Hijos: solo si el padre se abre en 2+ cuentas con monto para esta
       // área (ej. FAs + Mza) -- con una sola, el hijo repetiría el número.
-      if(r._parent&&!PARENTS_SIN_DESPLEGABLE.has(r._nom)){
+      if(tipo!=='ind'&&r._parent&&!PARENTS_SIN_DESPLEGABLE.has(r._nom)){
         const hijos=rows.filter(h=>h._child&&h._parentId===r._parentId)
           .map(h=>({h,v:valsDe(h)})).filter(x=>noCero(x.v));
         if(hijos.length>=2) hijos.forEach(({h,v})=>lineas.push({tipo:'hijo',label:h._nom,vals:v,gasto:tipo!=='ing'}));
@@ -4155,23 +4155,36 @@ function eerrModeloComercial(area,cols){
   const contrib=ing.map((v,i)=>v-dir[i]);
   lineas.push({tipo:'resultado',label:'Contribución directa',vals:contrib,margen:true});
 
+  let resumenInd=[];
   if(!ocultarIndirectos){
     lineas.push({tipo:'seccion',label:'Gastos indirectos'});
     cuentasDe('ind',r=>!esImp(r));
     const ind=d=>d.indirectosRow;
-    lineas.push({tipo:'total',label:'Total gastos indirectos',vals:cols.map(c=>ind(c.d)?getAreaVal(ind(c.d),area):0),gasto:true});
+    const indV=cols.map(c=>ind(c.d)?getAreaVal(ind(c.d),area):0);
+    lineas.push({tipo:'total',label:'Total gastos indirectos',vals:indV,gasto:true});
     lineas.push({tipo:'resultado',label:'Resultado antes de impuestos',vals:valsKey('resAntesRow'),margen:true});
     lineas.push({tipo:'seccion',label:'Impuestos'});
     cuentasDe('ind',esImp);
     lineas.push({tipo:'total',label:'Total impuestos',vals:valsKey('impuestosRow'),gasto:true});
     lineas.push({tipo:'resultado',label:'Resultado neto',vals:valsKey('resDespuesRow'),margen:true,final:true});
+    resumenInd=[
+      {tipo:'linea',label:'Egresos indirectos',vals:indV,gasto:true},
+      {tipo:'linea',label:'Impuestos',vals:valsKey('impuestosRow'),gasto:true},
+      {tipo:'resultado',label:'Resultado neto',vals:valsKey('resDespuesRow'),margen:true,final:true},
+    ];
   }
-  return {lineas,ingresos:ing,staff:false};
+  const resumen=[
+    {tipo:'linea',label:'Ingresos',vals:ing},
+    {tipo:'linea',label:'Egresos directos',vals:dir,gasto:true},
+    {tipo:'resultado',label:'Contribución directa',vals:contrib,margen:true,final:ocultarIndirectos},
+    ...resumenInd,
+  ];
+  return {resumen,lineas,ingresos:ing,staff:false};
 }
 
 async function eerrModeloStaff(area,cols){
   const rowTotal=row=>TODAS_AREAS.reduce((s,a)=>s+getAreaVal(row,a),0);
-  const lineas=[{tipo:'seccion',label:'Ingresos'},{tipo:'nota',label:'Área de staff — sin ingresos propios'},{tipo:'seccion',label:'Egresos'}];
+  const lineas=[{tipo:'seccion',label:'Egresos'}];
   const total=cols.map(()=>0);
   for(const rubro of Object.keys(STAFF_SUFIJO_HIJO)){
     const child=STAFF_SUFIJO_HIJO[rubro][area];
@@ -4186,8 +4199,13 @@ async function eerrModeloStaff(area,cols){
     vals.forEach((v,i)=>total[i]+=v);
     lineas.push({tipo:'linea',label:STAFF_RUBRO_LABEL[rubro]||rubro,vals,gasto:true});
   }
-  lineas.push({tipo:'resultado',label:'Total egresos del área',vals:total.map(v=>-v),final:true});
-  return {lineas,totalEgresos:total,staff:true};
+  lineas.push({tipo:'total',label:'Total egresos',vals:total,gasto:true});
+  const resumen=[
+    {tipo:'linea',label:'Ingresos',vals:cols.map(()=>0),nota:'sin ingresos propios'},
+    {tipo:'linea',label:'Egresos',vals:total,gasto:true},
+    {tipo:'resultado',label:'Resultado del área',vals:total.map(v=>-v),final:true},
+  ];
+  return {resumen,lineas,totalEgresos:total,staff:true};
 }
 
 function eerrPaginaHTML(area,periodo,cols,modelo){
@@ -4205,6 +4223,7 @@ function eerrPaginaHTML(area,periodo,cols,modelo){
   const egrTot=modelo.staff?sum(modelo.totalEgresos):null;
   const pctCol=!acum;
   const pctDe=(l,v)=>{
+    if(!v||Math.abs(v)<0.5) return '—';
     if(modelo.staff) return egrTot?`${(Math.abs(v)/egrTot*100).toFixed(1)}%`:'—';
     return ingTot>0?`${(v/ingTot*100).toFixed(1)}%`:'—';
   };
@@ -4212,7 +4231,7 @@ function eerrPaginaHTML(area,periodo,cols,modelo){
   const head=acum
     ?cols.map(c=>`<th>${c.mes.slice(0,3)}</th>`).join('')+'<th class="tot">Total</th>'
     :`<th>${cols[0].mes}</th>`+(pctCol?`<th class="pct">${modelo.staff?'% s/ total':'% s/ ingr.'}</th>`:'');
-  const body=modelo.lineas.map(l=>{
+  const tbody=lineas=>lineas.map(l=>{
     if(l.tipo==='seccion') return `<tr class="sec"><td colspan="${ncols+1}">${l.label}</td></tr>`;
     if(l.tipo==='nota') return `<tr class="nota"><td colspan="${ncols+1}">${l.label}</td></tr>`;
     const tot=sum(l.vals);
@@ -4220,7 +4239,7 @@ function eerrPaginaHTML(area,periodo,cols,modelo){
       ?l.vals.map(v=>`<td>${fmtCel(v,l.gasto)}</td>`).join('')+`<td class="tot">${fmtCel(tot,l.gasto)}</td>`
       :`<td>${fmtCel(tot,l.gasto)}</td>`+(pctCol?`<td class="pct">${pctDe(l,tot)}</td>`:'');
     const cls={linea:'',hijo:'hijo',muted:'muted',total:'subt',resultado:l.final?'res final':'res'}[l.tipo];
-    let fila=`<tr class="${cls}"><td>${l.label}${l.tipo==='muted'?' <span class="tag">ya descontado</span>':''}</td>${celdas}</tr>`;
+    let fila=`<tr class="${cls}"><td>${l.label}${l.tipo==='muted'?' <span class="tag">ya descontado</span>':''}${l.nota?` <span class="tag">${l.nota}</span>`:''}</td>${celdas}</tr>`;
     if(acum&&l.margen&&!modelo.staff){
       const m=l.vals.map((v,i)=>`<td>${modelo.ingresos[i]>0?(v/modelo.ingresos[i]*100).toFixed(1)+'%':'—'}</td>`).join('')+`<td class="tot">${ingTot>0?(tot/ingTot*100).toFixed(1)+'%':'—'}</td>`;
       fila+=`<tr class="margen"><td>Margen</td>${m}</tr>`;
@@ -4238,7 +4257,10 @@ function eerrPaginaHTML(area,periodo,cols,modelo){
       <div class="logo">${logo}</div>
       <div class="hd-r"><div class="kicker">Estado de Resultados · ${tipoArea}</div><h1>${area}</h1><div class="per">${per} · USD</div></div>
     </header>
-    <table><thead><tr><th class="lbl"></th>${head}</tr></thead><tbody>${body}</tbody></table>
+    <h2>Resumen</h2>
+    <table class="resumen"><thead><tr><th class="lbl"></th>${head}</tr></thead><tbody>${tbody(modelo.resumen)}</tbody></table>
+    <h2>Desglose</h2>
+    <table><thead><tr><th class="lbl"></th>${head}</tr></thead><tbody>${tbody(modelo.lineas)}</tbody></table>
     <footer><span>${pie}</span><span>Emitido ${new Date().toLocaleDateString('es-AR')}</span></footer>
   </section>`;
 }
@@ -4255,6 +4277,10 @@ header{display:flex;justify-content:space-between;align-items:flex-end;border-bo
 .kicker{font-size:9px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#9A8E7D}
 h1{font-size:20px;font-weight:700;line-height:1.15;margin:2px 0}
 .per{font-size:10.5px;color:#9A8E7D}
+h2{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#3D3D3D;margin:4px 0 4px}
+table.resumen{margin-bottom:18px}
+table.resumen td{padding:5px 6px;font-size:10.5px}
+table.resumen td:first-child{font-size:11px}
 table{width:100%;border-collapse:collapse;font-size:10.5px}
 th{font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#9A8E7D;text-align:right;padding:4px 6px;border-bottom:1px solid #D9D3CB}
 td{padding:3.5px 6px;text-align:right;font-family:'DM Mono',monospace;font-size:10px;white-space:nowrap}
