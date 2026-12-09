@@ -12,6 +12,8 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600;9..40,700&family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet"/>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
 <style>
 :root{
   --bordeaux:#AB1930;--grafito:#3D3D3D;--gris:#E4E4E4;--crema:#F7F5F3;
@@ -4100,12 +4102,12 @@ function buildEERRConsolidadoHTML(){
   const fila=(a,tipo)=>`<tr>
     <td>${a}</td>
     <td style="color:var(--muted);font-size:12px">${tipo}</td>
-    <td class="r"><button class="export-btn" style="display:inline-flex" onclick="imprimirEERRClick(this,['${a}'])">Imprimir</button></td>
+    <td class="r"><button class="export-btn" style="display:inline-flex" onclick="imprimirEERRClick(this,['${a}'])">Ver PDF</button></td>
   </tr>`;
   return`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--border)">
       <span style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em">Período</span>
       <select class="filter-sel" onchange="ST.eerrPeriodo=this.value">${optsMes}</select>
-      <button class="export-btn btn-accent" onclick="imprimirEERRClick(this,${JSON.stringify([...comerciales,...staff]).replace(/"/g,"'")})">Imprimir todas (una hoja por área)</button>
+      <button class="export-btn btn-accent" onclick="imprimirEERRClick(this,${JSON.stringify([...comerciales,...staff]).replace(/"/g,"'")})">Ver PDF de todas (una hoja por área)</button>
       <span id="eerr-print-msg" style="font-size:11px;color:var(--muted)"></span>
     </div>
     <table><thead><tr><th>Área</th><th>Tipo</th><th class="r">EERR</th></tr></thead><tbody>
@@ -4237,76 +4239,6 @@ async function eerrModeloStaff(area,cols){
 // explícito ("necesito que sea un reporte consolidado", sin la apertura
 // mensual). Cada línea ya suma sus meses con sum(l.vals) sea cual sea
 // el modo, así que el cálculo no cambia, solo cómo se pinta.
-function eerrPaginaHTML(area,periodo,cols,modelo,modoHoja){
-  const resumen=modoHoja==='resumen';
-  const acum=!resumen&&cols.length>1;
-  const sum=a=>a.reduce((s,v)=>s+v,0);
-  const n0=v=>new Intl.NumberFormat('es-AR',{maximumFractionDigits:0}).format(Math.round(v));
-  // Gastos (vienen positivos del sheet) entre paréntesis; resultados con
-  // su signo real, negativos también entre paréntesis y en bordeaux.
-  const fmtCel=(v,gasto)=>{
-    if(!v||Math.abs(v)<0.5) return '—';
-    if(gasto) return `(${n0(Math.abs(v))})`;
-    return v<0?`<span class="neg">(${n0(Math.abs(v))})</span>`:n0(v);
-  };
-  const ingTot=modelo.staff?null:sum(modelo.ingresos);
-  const egrTot=modelo.staff?sum(modelo.totalEgresos):null;
-  const pctCol=!acum;
-  const pctDe=(l,v)=>{
-    if(modelo.staff) return egrTot?`${(Math.abs(v)/egrTot*100).toFixed(1)}%`:'—';
-    return ingTot>0?`${(v/ingTot*100).toFixed(1)}%`:'—';
-  };
-  const ncols=(acum?cols.length+1:1)+(pctCol?1:0);
-  const head=acum
-    ?cols.map(c=>`<th>${c.mes.slice(0,3)}</th>`).join('')+'<th class="tot">Total</th>'
-    :`<th>${resumen&&cols.length>1?'Total':cols[0].mes}</th>`+(pctCol?`<th class="pct">${modelo.staff?'% s/ total':'% s/ ingr.'}</th>`:'');
-  const body=modelo.lineas.map(l=>{
-    if(l.tipo==='seccion') return `<tr class="sec"><td colspan="${ncols+1}">${l.label}</td></tr>`;
-    if(l.tipo==='nota') return `<tr class="nota"><td colspan="${ncols+1}">${l.label}</td></tr>`;
-    const tot=sum(l.vals);
-    const celdas=acum
-      ?l.vals.map(v=>`<td>${fmtCel(v,l.gasto)}</td>`).join('')+`<td class="tot">${fmtCel(tot,l.gasto)}</td>`
-      :`<td>${fmtCel(tot,l.gasto)}</td>`+(pctCol?`<td class="pct">${pctDe(l,tot)}</td>`:'');
-    const cls={linea:'',hijo:'hijo',muted:'muted',total:'subt',resultado:l.final?'res final':'res'}[l.tipo];
-    let fila=`<tr class="${cls}"><td>${l.label}${l.tipo==='muted'?' <span class="tag">ya descontado</span>':''}</td>${celdas}</tr>`;
-    if(acum&&l.margen&&!modelo.staff){
-      const m=l.vals.map((v,i)=>`<td>${modelo.ingresos[i]>0?(v/modelo.ingresos[i]*100).toFixed(1)+'%':'—'}</td>`).join('')+`<td class="tot">${ingTot>0?(tot/ingTot*100).toFixed(1)+'%':'—'}</td>`;
-      fila+=`<tr class="margen"><td>Margen</td>${m}</tr>`;
-    }
-    return fila;
-  }).join('');
-  const per=(acum||(resumen&&cols.length>1))?`Acumulado ${cols[0].mes} – ${cols[cols.length-1].mes} 2026`:`${cols[0].mes} 2026`;
-  const tipoArea=modelo.staff?'Área de staff':'Área comercial';
-  const pie=modelo.staff
-    ?'Montos en USD. Egresos según la asignación de gastos indirectos por área de staff del Centro de Costos.'
-    :(ST.role==='lideres'?'Montos en USD. Incluye solo gastos directos del área.':'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.');
-  const logo=(document.querySelector('.tb-logo svg')||{}).outerHTML||'';
-  // Cuadrito de arriba (a pedido explícito): Ingresos / Egresos Directos
-  // / Egresos Indirectos / Resultado de un vistazo, antes del detalle por
-  // rubro -- "Resultado" es el antes de impuestos (Ingresos - Egresos
-  // Directos - Egresos Indirectos, mismas 3 cuentas de arriba; el neto
-  // después de impuestos ya se ve en la última fila de la tabla). Solo
-  // aplica a áreas comerciales -- las de staff no tienen ingresos ni
-  // separan directos/indirectos (ver eerrModeloStaff).
-  let kpis='';
-  if(!modelo.staff){
-    const dirTot=modelo.dirVals?sum(modelo.dirVals):0;
-    const tiles=[['Ingresos',ingTot,false],['Egresos Directos',dirTot,true]];
-    if(modelo.indVals) tiles.push(['Egresos Indirectos',sum(modelo.indVals),true]);
-    if(modelo.resAntesVals) tiles.push(['Resultado',sum(modelo.resAntesVals),false]);
-    kpis=`<div class="kpis">${tiles.map(([label,v,gasto])=>`<div class="kpi"><div class="kpi-lbl">${label}</div><div class="kpi-val">${fmtCel(v,gasto)}</div></div>`).join('')}</div>`;
-  }
-  return `<section class="page">
-    <header>
-      <div class="logo">${logo}</div>
-      <div class="hd-r"><div class="kicker">Estado de Resultados · ${tipoArea}${resumen?' · Consolidado':''}</div><h1>${area}</h1><div class="per">${per} · USD</div></div>
-    </header>
-    ${kpis}
-    <table><thead><tr><th class="lbl"></th>${head}</tr></thead><tbody>${body}</tbody></table>
-    <footer><span>${pie}</span><span>Emitido ${new Date().toLocaleDateString('es-AR')}</span></footer>
-  </section>`;
-}
-
 // ── HOJA 2 · DESGLOSE POR PROVEEDOR (SOLO del área del reporte) ───────
 // A pedido explícito: además de la hoja de totales ("resumen" arriba),
 // una segunda hoja con el desglose real por proveedor dentro de cada
@@ -4357,105 +4289,180 @@ async function eerrDesgloseProveedor(area,periodo){
   }
   return lineas;
 }
-function eerrDesglosePaginaHTML(area,periodo,lineas){
-  const n0=v=>new Intl.NumberFormat('es-AR',{maximumFractionDigits:0}).format(Math.round(v));
-  const esStaff=STAFF_AREAS.includes(area);
-  const per=periodo==='__acum__'?`Acumulado ${ST.meses[0]||''} – ${ST.meses[ST.meses.length-1]||''} 2026`:`${periodo} 2026`;
-  const body=lineas.map(l=>l.tipo==='rubro'
-    ?`<tr class="sec"><td colspan="2">${escHtml(l.label)}</td><td class="r">${n0(l.total)}</td></tr>`
-    :`<tr class="hijo"><td colspan="2">${escHtml(l.label)}</td><td class="r">${n0(l.total)}</td></tr>`
-  ).join('')||`<tr><td colspan="3" style="color:#9A8E7D;padding:10px 6px;font-style:italic">Sin movimientos identificables para este período.</td></tr>`;
-  const logo=(document.querySelector('.tb-logo svg')||{}).outerHTML||'';
-  return `<section class="page">
-    <header>
-      <div class="logo">${logo}</div>
-      <div class="hd-r"><div class="kicker">Desglose por proveedor · ${esStaff?'Área de staff':'Área comercial'}</div><h1>${area}</h1><div class="per">${per} · USD</div></div>
-    </header>
-    <table><thead><tr><th class="lbl"></th><th></th><th class="r">Monto</th></tr></thead><tbody>${body}</tbody></table>
-    <footer><span>Montos en USD. Proveedores/conceptos reales del mayor contable, dentro de cada rubro de ${area}.</span><span>Emitido ${new Date().toLocaleDateString('es-AR')}</span></footer>
-  </section>`;
+// ── DIBUJO DEL PDF (jsPDF + autoTable, sin DOM/html2canvas) ───────────
+// Se probó antes con html2pdf.js (html2canvas + jsPDF, capturando un
+// HTML/CSS ya armado) y resultó poco confiable en vivo: dentro del
+// documento del dashboard, html2canvas medía alto 0 (tablas HTML
+// complejas son un soporte débil y conocido de html2canvas); en un
+// documento aparte sin el resto del dashboard, el <table> salía
+// recortado (faltaba la columna de la izquierda). Dibujar con jsPDF +
+// autoTable directo (sin pasar por el DOM en absoluto) es el camino
+// robusto para un reporte tabular como este -- además da texto
+// vectorial real (seleccionable, nítido a cualquier zoom), no una
+// captura de pantalla rasterizada.
+const EERR_PDF_M=16, EERR_PDF_W=210, EERR_PDF_H=297;
+const EERR_PDF_GRAFITO=[61,61,61], EERR_PDF_BORDEAUX=[171,25,48], EERR_PDF_MUTED=[154,142,125];
+function eerrPdfNum(v){ return new Intl.NumberFormat('es-AR',{maximumFractionDigits:0}).format(Math.round(v)); }
+function eerrPdfHeader(doc,area,kicker,per){
+  const M=EERR_PDF_M,W=EERR_PDF_W;
+  doc.setFillColor(...EERR_PDF_BORDEAUX);
+  doc.rect(0,0,W,1.4,'F');
+  doc.setFont('helvetica','bold');doc.setFontSize(11);doc.setTextColor(...EERR_PDF_BORDEAUX);
+  doc.text('NEIX',M,12);
+  doc.setFont('helvetica','bold');doc.setFontSize(15);doc.setTextColor(...EERR_PDF_GRAFITO);
+  doc.text(area,W-M,11,{align:'right'});
+  doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(...EERR_PDF_MUTED);
+  doc.text(kicker,W-M,16,{align:'right'});
+  doc.text(per+' · USD',W-M,20.5,{align:'right'});
+  doc.setDrawColor(217,211,203);doc.setLineWidth(0.3);
+  doc.line(M,24,W-M,24);
+  return 31;
 }
-
-const EERR_PRINT_CSS=`
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap');
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:'DM Sans',Helvetica,Arial,sans-serif;color:#3D3D3D;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.page{page-break-after:always;break-after:page;padding:2mm 0}
-.page:last-child{page-break-after:auto;break-after:auto}
-header{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #AB1930;padding-bottom:10px;margin-bottom:14px}
-.logo svg{height:30px;width:auto;display:block}
-.hd-r{text-align:right}
-.kicker{font-size:9px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#9A8E7D}
-h1{font-size:20px;font-weight:700;line-height:1.15;margin:2px 0}
-.per{font-size:10.5px;color:#9A8E7D}
-table{width:100%;border-collapse:collapse;font-size:10.5px}
-th{font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#9A8E7D;text-align:right;padding:4px 6px;border-bottom:1px solid #D9D3CB}
-td{padding:3.5px 6px;text-align:right;font-family:'DM Mono',monospace;font-size:10px;white-space:nowrap}
-td:first-child{text-align:left;font-family:'DM Sans',sans-serif;font-size:10.5px;white-space:normal}
-tr{break-inside:avoid}
-tr.sec td{padding-top:12px;font-family:'DM Sans',sans-serif;font-size:9px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#AB1930;border-bottom:1px solid #EDE8E1}
-tr.nota td{font-style:italic;color:#9A8E7D;padding:5px 6px}
-tr.hijo td:first-child{padding-left:20px;color:#6b6b6b;font-size:10px}
-tr.hijo td{color:#6b6b6b}
-tr.muted td{color:#9A8E7D;font-style:italic}
-.tag{font-size:8px;font-style:normal;border:1px solid #D9D3CB;border-radius:3px;padding:0 3px;margin-left:4px}
-tr.subt td{font-weight:600;border-top:1px solid #D9D3CB}
-tr.res td{font-weight:700;background:#F7F5F3;border-top:1px solid #3D3D3D}
-/* La mayoría de los navegadores no imprimen el color de fondo salvo que
-   la persona tilde a mano "Gráficos de fondo" en el diálogo de impresión
-   (una opción del navegador que no se puede forzar desde la página) --
-   un fondo oscuro con texto blanco se volvía texto blanco invisible
-   sobre la hoja en blanco en ese caso. Texto bordeaux + doble filete en
-   vez de fondo invertido: se ve bien con o sin ese tilde. */
-tr.res.final td{font-weight:800;color:#AB1930;border-top:1.5px solid #3D3D3D;border-bottom:1.5px solid #3D3D3D}
-tr.res.final .neg{color:#AB1930}
-tr.margen td{font-size:9px;color:#9A8E7D;padding-top:1px}
-td.tot,th.tot{border-left:1px solid #D9D3CB;font-weight:600}
-td.pct,th.pct{color:#9A8E7D;width:60px}
-.neg{color:#AB1930}
-.kpis{display:flex;gap:10px;margin-bottom:14px}
-.kpi{flex:1;background:#F7F5F3;border:1px solid #EDE8E1;border-radius:4px;padding:8px 12px}
-.kpi-lbl{font-size:8.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#9A8E7D;margin-bottom:3px}
-.kpi-val{font-family:'DM Mono',monospace;font-size:15px;font-weight:600;color:#3D3D3D}
-.kpi-val .neg{color:#AB1930}
-footer{display:flex;justify-content:space-between;gap:20px;margin-top:16px;padding-top:8px;border-top:1px solid #EDE8E1;font-size:8.5px;color:#9A8E7D}
-`;
+function eerrPdfFooter(doc,pie){
+  const M=EERR_PDF_M,W=EERR_PDF_W,H=EERR_PDF_H;
+  doc.setFont('helvetica','normal');doc.setFontSize(7);doc.setTextColor(...EERR_PDF_MUTED);
+  doc.text(pie,M,H-12,{maxWidth:W-2*M-45});
+  doc.text('Emitido '+new Date().toLocaleDateString('es-AR'),W-M,H-12,{align:'right'});
+}
+// Cuadrito de Ingresos/Egresos Directos/Egresos Indirectos/Resultado --
+// solo áreas comerciales (las de staff no tienen ingresos propios ni
+// separan directos/indirectos, ver eerrModeloStaff).
+function eerrPdfKpis(doc,y,tiles){
+  const M=EERR_PDF_M,CW=EERR_PDF_W-2*M,gap=3,n=tiles.length,boxW=(CW-gap*(n-1))/n,boxH=15;
+  tiles.forEach(([label,texto,neg],i)=>{
+    const x=M+i*(boxW+gap);
+    doc.setFillColor(247,245,243);doc.setDrawColor(237,232,225);doc.setLineWidth(0.2);
+    doc.roundedRect(x,y,boxW,boxH,1,1,'FD');
+    doc.setFont('helvetica','bold');doc.setFontSize(6.3);doc.setTextColor(...EERR_PDF_MUTED);
+    doc.text(label.toUpperCase(),x+3,y+5.3);
+    doc.setFont('courier','bold');doc.setFontSize(10.5);
+    if(neg) doc.setTextColor(...EERR_PDF_BORDEAUX); else doc.setTextColor(...EERR_PDF_GRAFITO);
+    doc.text(texto,x+3,y+11.5);
+  });
+  return y+boxH+8;
+}
+// Tabla principal (Hoja 1 "Consolidado"): un rubro por línea con su
+// total del período y % -- misma data que ya arma eerrModeloComercial/
+// eerrModeloStaff (sin cambios ahí), solo cambia cómo se dibuja.
+function eerrPdfTablaResumen(doc,y,modelo,ingTot,egrTot){
+  const sum=a=>a.reduce((s,v)=>s+v,0);
+  const fmtCel=(v,gasto)=>{
+    if(!v||Math.abs(v)<0.5) return '—';
+    if(gasto) return `(${eerrPdfNum(Math.abs(v))})`;
+    return v<0?`(${eerrPdfNum(Math.abs(v))})`:eerrPdfNum(v);
+  };
+  const pctDe=v=>{
+    if(modelo.staff) return egrTot?`${(Math.abs(v)/egrTot*100).toFixed(1)}%`:'—';
+    return ingTot>0?`${(v/ingTot*100).toFixed(1)}%`:'—';
+  };
+  const body=[],kinds=[];
+  modelo.lineas.forEach(l=>{
+    if(l.tipo==='seccion'||l.tipo==='nota'){ body.push([{content:l.label,colSpan:3}]); kinds.push(l.tipo); return; }
+    const tot=sum(l.vals);
+    body.push([l.label,fmtCel(tot,l.gasto),pctDe(tot)]);
+    kinds.push(l.tipo==='hijo'?'hijo':l.tipo==='muted'?'muted':l.tipo==='total'?'subt':l.tipo==='resultado'?(l.final?'resfinal':'res'):'linea');
+  });
+  doc.autoTable({
+    startY:y,margin:{left:EERR_PDF_M,right:EERR_PDF_M},
+    head:[['Concepto','Total',modelo.staff?'% s/ total':'% s/ ingr.']],
+    body,theme:'plain',
+    styles:{font:'helvetica',fontSize:8.5,textColor:EERR_PDF_GRAFITO,cellPadding:{top:1.3,bottom:1.3,left:1,right:1}},
+    headStyles:{textColor:EERR_PDF_MUTED,fontStyle:'bold',fontSize:7,halign:'right',cellPadding:{top:1,bottom:2,left:1,right:1}},
+    columnStyles:{0:{halign:'left'},1:{halign:'right',font:'courier',cellWidth:28},2:{halign:'right',font:'courier',cellWidth:20,textColor:EERR_PDF_MUTED}},
+    didParseCell:(data)=>{
+      if(data.section!=='body') return;
+      const kind=kinds[data.row.index];
+      if(kind==='seccion'){ data.cell.styles.textColor=EERR_PDF_BORDEAUX;data.cell.styles.fontStyle='bold';data.cell.styles.fontSize=7;data.cell.styles.cellPadding={top:3.5,bottom:1,left:1,right:1}; }
+      if(kind==='nota'){ data.cell.styles.fontStyle='italic';data.cell.styles.textColor=EERR_PDF_MUTED; }
+      if(kind==='hijo'){ if(data.column.index===0) data.cell.styles.cellPadding={top:1.3,bottom:1.3,left:6,right:1}; data.cell.styles.textColor=[107,107,107];data.cell.styles.fontSize=8; }
+      if(kind==='muted'){ data.cell.styles.fontStyle='italic';data.cell.styles.textColor=EERR_PDF_MUTED; }
+      if(kind==='subt'){ data.cell.styles.fontStyle='bold'; }
+      if(kind==='res'){ data.cell.styles.fontStyle='bold';data.cell.styles.fillColor=[247,245,243]; }
+      if(kind==='resfinal'){ data.cell.styles.fontStyle='bold';data.cell.styles.textColor=EERR_PDF_BORDEAUX; }
+    },
+  });
+}
+// Tabla de Hoja 2 "Desglose": rubro (fondo gris) + proveedores/conceptos
+// reales indentados debajo -- misma data que ya arma eerrDesgloseProveedor.
+function eerrPdfTablaDesglose(doc,y,lineas){
+  if(!lineas.length){
+    doc.setFont('helvetica','italic');doc.setFontSize(9);doc.setTextColor(...EERR_PDF_MUTED);
+    doc.text('Sin movimientos identificables para este período.',EERR_PDF_M,y+6);
+    return;
+  }
+  const body=lineas.map(l=>[l.label,eerrPdfNum(l.total)]);
+  const kinds=lineas.map(l=>l.tipo);
+  doc.autoTable({
+    startY:y,margin:{left:EERR_PDF_M,right:EERR_PDF_M},
+    head:[['Concepto','Monto']],
+    body,theme:'plain',
+    styles:{font:'helvetica',fontSize:8.5,textColor:EERR_PDF_GRAFITO,cellPadding:{top:1.3,bottom:1.3,left:1,right:1}},
+    headStyles:{textColor:EERR_PDF_MUTED,fontStyle:'bold',fontSize:7,halign:'right'},
+    columnStyles:{0:{halign:'left'},1:{halign:'right',font:'courier',cellWidth:28}},
+    didParseCell:(data)=>{
+      if(data.section!=='body') return;
+      const kind=kinds[data.row.index];
+      if(kind==='rubro'){ data.cell.styles.fontStyle='bold';data.cell.styles.fillColor=[232,228,221];data.cell.styles.cellPadding={top:2,bottom:2,left:1,right:1}; }
+      if(kind==='proveedor'){ if(data.column.index===0) data.cell.styles.cellPadding={top:1,bottom:1,left:6,right:1}; data.cell.styles.textColor=[107,107,107];data.cell.styles.fontSize=8; }
+    },
+  });
+}
 
 // Dos hojas por área -- nunca mezcladas entre áreas (a pedido explícito,
 // "SOLO del área que me estás armando el reporte"): 1) consolidado (el
 // total del período por rubro, sin apertura mensual) y 2) el desglose
-// real por proveedor dentro de cada rubro de ESA área.
+// real por proveedor dentro de cada rubro de ESA área. Abre un PDF de
+// verdad en una pestaña nueva -- en vez de window.print(), a pedido
+// explícito ("si me lo ponés solo ver PDF en vez de imprimir?"). Al ser
+// un PDF real (no una vista para imprimir), no depende de que el
+// navegador tenga tildado "Gráficos de fondo" para mostrar los colores.
 async function imprimirEERRAreas(areas,periodo){
   const cols=eerrColumnas(periodo);
   if(!cols.length) throw new Error('no hay datos cargados para ese período');
-  const paginas=[];
+  const titulo=`EERR ${areas.length>1?'por área':areas[0]} - ${periodo==='__acum__'?'Acumulado':periodo} 2026`;
+  // La pestaña se abre YA (antes de los await de abajo, que tardan por el
+  // mayor contable) para no perder el gesto del click -- si se abre
+  // después, algunos navegadores la bloquean como pop-up.
+  const w=window.open('','_blank');
+  if(w){
+    w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${titulo}</title></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:sans-serif;color:#9A8E7D">Generando PDF…</body></html>`);
+    w.document.close();
+  }
+  const datos=[];
   for(const a of areas){
     const modelo=STAFF_AREAS.includes(a)?await eerrModeloStaff(a,cols):eerrModeloComercial(a,cols,true);
-    paginas.push(eerrPaginaHTML(a,periodo,cols,modelo,'resumen'));
     const lineasDesglose=await eerrDesgloseProveedor(a,periodo);
-    paginas.push(eerrDesglosePaginaHTML(a,periodo,lineasDesglose));
+    datos.push({area:a,modelo,lineasDesglose});
   }
-  const apaisado=false;
-  const titulo=`EERR ${areas.length>1?'por área':areas[0]} - ${periodo==='__acum__'?'Acumulado':periodo} 2026`;
-  const doc=`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${titulo}</title>
-    <style>${EERR_PRINT_CSS}@page{size:A4 ${apaisado?'landscape':'portrait'};margin:12mm 12mm 10mm}</style></head>
-    <body>${paginas.join('')}</body></html>`;
-  document.getElementById('eerr-print-frame')?.remove();
-  const fr=document.createElement('iframe');
-  fr.id='eerr-print-frame';
-  fr.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
-  document.body.appendChild(fr);
-  const w=fr.contentWindow;
-  w.document.open();w.document.write(doc);w.document.close();
-  // El título del iframe es el nombre sugerido al "Guardar como PDF" en
-  // algunos navegadores; el de la página padre en otros -- se cambian los dos.
-  const tituloPrev=document.title;
-  document.title=titulo;
-  try{ await Promise.race([w.document.fonts.ready,new Promise(r=>setTimeout(r,2500))]); }catch(e){}
-  await new Promise(r=>setTimeout(r,150));
-  w.focus();
-  w.print();
-  setTimeout(()=>{document.title=tituloPrev;},1000);
+  if(!w) throw new Error('El navegador bloqueó la pestaña nueva -- permití pop-ups para este sitio e intentá de nuevo.');
+  const sum=a=>a.reduce((s,v)=>s+v,0);
+  const per=periodo==='__acum__'?`Acumulado ${ST.meses[0]||''} – ${ST.meses[ST.meses.length-1]||''} 2026`:`${periodo} 2026`;
+  const doc=new jspdf.jsPDF({unit:'mm',format:'a4'});
+  datos.forEach(({area,modelo,lineasDesglose},i)=>{
+    if(i>0) doc.addPage();
+    const tipoArea=modelo.staff?'Área de staff':'Área comercial';
+    let y=eerrPdfHeader(doc,area,`Estado de Resultados · ${tipoArea} · Consolidado`,per);
+    const ingTot=modelo.staff?null:sum(modelo.ingresos);
+    const egrTot=modelo.staff?sum(modelo.totalEgresos):null;
+    if(!modelo.staff){
+      const dirTot=modelo.dirVals?sum(modelo.dirVals):0;
+      const tiles=[['Ingresos',eerrPdfNum(ingTot),false],['Egresos Directos',`(${eerrPdfNum(Math.abs(dirTot))})`,true]];
+      if(modelo.indVals) tiles.push(['Egresos Indirectos',`(${eerrPdfNum(Math.abs(sum(modelo.indVals)))})`,true]);
+      if(modelo.resAntesVals) tiles.push(['Resultado',eerrPdfNum(sum(modelo.resAntesVals)),false]);
+      y=eerrPdfKpis(doc,y,tiles);
+    }
+    eerrPdfTablaResumen(doc,y,modelo,ingTot,egrTot);
+    eerrPdfFooter(doc,modelo.staff
+      ?'Montos en USD. Egresos según la asignación de gastos indirectos por área de staff del Centro de Costos.'
+      :(ST.role==='lideres'?'Montos en USD. Incluye solo gastos directos del área.':'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.'));
+    doc.addPage();
+    const y2=eerrPdfHeader(doc,area,`Desglose por proveedor · ${tipoArea}`,per);
+    eerrPdfTablaDesglose(doc,y2,lineasDesglose);
+    eerrPdfFooter(doc,`Montos en USD. Proveedores/conceptos reales del mayor contable, dentro de cada rubro de ${area}.`);
+  });
+  const blob=doc.output('blob');
+  const url=URL.createObjectURL(blob);
+  w.location.href=url;
 }
 
 function buildMatrizTable(title,rowNames,tableKey,showDetalle=false){
