@@ -3716,7 +3716,16 @@ function renderStaffRubroExpandido(rubroNombre,mesF,colspan,celdas){
     // fila de arriba sigue siendo correcto, viene del EERR.
     return `<tr class="row-child"><td class="indent" colspan="${colspan}" style="color:var(--muted)">El total de arriba es correcto, pero no se pudo desglosar por proveedor este mes (el mayor contable no tiene una cuenta identificable para esta área/rubro).</td></tr>`;
   }
-  const filas=cached.map(p=>{
+  // Un rubro con muchas compras chicas sueltas (ej. "Gastos de Hardware":
+  // un monitor/disco/switch por persona) desplegaba decenas de filas --
+  // a pedido explícito, se muestran los más grandes (ya vienen ordenados
+  // de mayor a menor) y el resto se junta en una sola fila "Otros" por
+  // área, sin perder el total real (sigue saliendo de "cached" completo,
+  // no de lo que se ve).
+  const MAX_FILAS_STAFF_RUBRO=8;
+  const visibles=cached.slice(0,MAX_FILAS_STAFF_RUBRO);
+  const resto=cached.slice(MAX_FILAS_STAFF_RUBRO);
+  const filaProveedor=p=>{
     const cells=STAFF_AREAS.map(sa=>{
       const v=p.areas[sa];
       return `<td class="r">${v?fmtD(v):'—'}</td>`;
@@ -3726,7 +3735,20 @@ function renderStaffRubroExpandido(rubroNombre,mesF,colspan,celdas){
       ${cells}
       <td class="r" style="font-weight:600">${fmtD(p.total)}</td>
     </tr>`;
-  }).join('');
+  };
+  let filas=visibles.map(filaProveedor).join('');
+  if(resto.length){
+    const cellsOtros=STAFF_AREAS.map(sa=>{
+      const v=resto.reduce((s,p)=>s+(p.areas[sa]||0),0);
+      return `<td class="r">${v?fmtD(v):'—'}</td>`;
+    }).join('');
+    const totalOtros=resto.reduce((s,p)=>s+p.total,0);
+    filas+=`<tr class="row-child">
+      <td class="indent" style="color:var(--muted);font-style:italic">Otros (${resto.length} ${resto.length===1?'ítem':'ítems'})</td>
+      ${cellsOtros}
+      <td class="r" style="font-weight:600;color:var(--muted)">${fmtD(totalOtros)}</td>
+    </tr>`;
+  }
   // Reconciliación por área: el desglose por proveedor viene de una
   // fuente distinta (mayor contable) que el total de la fila de arriba
   // (EERR) -- pueden no coincidir (cuenta truncada/ambigua ese mes, como
