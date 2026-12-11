@@ -7796,7 +7796,9 @@ function iniciarSesionDash(cfg,email){
       // cargarProveedoresStaffRubro, etc.) quede restringido sin tener
       // que tocar cada uno de esos lugares por separado.
       STAFF_AREAS.length=0;STAFF_AREAS.push(cfg.area);
-      aplicarRestriccionesDeRol(['gastos-area','reportes']);
+      // Reportes Mensuales (impresión del EERR) queda afuera a pedido --
+      // un líder de staff solo ve "Áreas de Staff".
+      aplicarRestriccionesDeRol(['gastos-area']);
       switchTab('gastos-area');
     } else {
       AREAS.length=0;AREAS.push(cfg.area);
