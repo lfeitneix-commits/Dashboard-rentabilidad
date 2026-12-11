@@ -14,6 +14,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.18.0/lib/msal-browser.min.js"></script>
 <style>
 :root{
   --bordeaux:#AB1930;--grafito:#3D3D3D;--gris:#E4E4E4;--crema:#F7F5F3;
@@ -294,18 +295,15 @@ tbody tr[style*="display: none"],tbody tr[style*="display:none"]{visibility:hidd
     <polygon fill="#FFFFFF" points="277.26 293.08 277.26 78.2 235.28 78.2 235.28 230 134.24 78.2 89.36 78.2 89.38 78.23 89.3 78.2 89.3 293.98 131.28 293.98 131.28 141.19 232.91 293.87 277.79 293.87 277.26 293.08"/>
     <polygon fill="#FFFFFF" points="989.85 293.87 846.31 78.2 801.42 78.2 869.57 180.59 794.17 293.87 839.05 293.87 892.01 214.31 944.97 293.87 989.85 293.87"/>
   </svg>
-  <form id="auth-form" style="background:var(--surface);border-radius:12px;padding:32px 30px;width:100%;max-width:340px;box-shadow:0 10px 40px rgba(0,0,0,.3)">
+  <div id="auth-card" style="background:var(--surface);border-radius:12px;padding:32px 30px;width:100%;max-width:340px;box-shadow:0 10px 40px rgba(0,0,0,.3);text-align:center">
     <div style="font-size:16px;font-weight:600;color:var(--grafito);margin-bottom:4px">Dashboard de Rentabilidad</div>
-    <div style="font-size:12px;color:var(--muted);margin-bottom:20px">Ingresá la contraseña para continuar</div>
-    <div style="position:relative;margin-bottom:10px">
-      <input id="auth-pass" type="password" autocomplete="current-password" placeholder="Contraseña" style="width:100%;box-sizing:border-box;padding:10px 36px 10px 12px;border:1px solid var(--border);border-radius:7px;font-family:'DM Sans',sans-serif;font-size:14px;color:var(--text);outline:none"/>
-      <button type="button" id="auth-pass-toggle" aria-label="Mostrar contraseña" style="position:absolute;right:6px;top:0;bottom:0;background:none;border:none;cursor:pointer;color:var(--muted);display:flex;align-items:center;padding:0 6px">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.3"/></svg>
-      </button>
-    </div>
-    <div id="auth-err" style="display:none;color:var(--bordeaux);font-size:12px;margin-bottom:10px">Contraseña incorrecta.</div>
-    <button type="submit" style="width:100%;padding:10px;background:var(--bordeaux);color:#fff;border:none;border-radius:7px;cursor:pointer;font-size:14px;font-weight:500;font-family:'DM Sans',sans-serif">Ingresar</button>
-  </form>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:20px">Iniciá sesión con tu cuenta de Microsoft de Neix</div>
+    <button type="button" id="ms-login-btn" onclick="iniciarSesionConMicrosoft()" style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:10px;padding:10px;background:#fff;color:#3D3D3D;border:1px solid var(--border);border-radius:7px;cursor:pointer;font-size:14px;font-weight:500;font-family:'DM Sans',sans-serif">
+      <svg width="18" height="18" viewBox="0 0 21 21"><rect x="1" y="1" width="9" height="9" fill="#F25022"/><rect x="11" y="1" width="9" height="9" fill="#7FBA00"/><rect x="1" y="11" width="9" height="9" fill="#00A4EF"/><rect x="11" y="11" width="9" height="9" fill="#FFB900"/></svg>
+      Iniciar sesión con Microsoft
+    </button>
+    <div id="auth-err" style="display:none;color:var(--bordeaux);font-size:12px;margin-top:12px;text-align:left"></div>
+  </div>
 </div>
 <div class="app" id="app">
 
@@ -3276,10 +3274,12 @@ function renderGastosArea(){
     </div>`;
 }
 function buildGastosAreaTableHTML(){
-  // Los líderes de área no ven gastos indirectos en ningún otro lado de
-  // la app (la asignación por área de negocio no está definida para
-  // ellos) -- mismo criterio acá.
-  if(ST.role==='lideres') return '<div style="padding:24px;text-align:center;color:var(--muted);font-size:12px">Esta vista no está disponible para tu rol.</div>';
+  // Los líderes de área COMERCIAL no ven gastos indirectos en ningún otro
+  // lado de la app (la asignación por área de negocio no está definida
+  // para ellos) -- mismo criterio acá. Un líder de área de STAFF sí entra:
+  // esta es justamente SU vista (STAFF_AREAS ya viene achicada a su propia
+  // área, ver iniciarSesionDash), análoga a "por-mes" para un comercial.
+  if(ST.role==='lideres'&&!STAFF_AREAS.includes(ST.area)) return '<div style="padding:24px;text-align:center;color:var(--muted);font-size:12px">Esta vista no está disponible para tu rol.</div>';
   const mesF=ST.consolidado?'__consolidado__':(ST.currentMes||ST.meses[0]);
   const d=mesF==='__consolidado__'?getConsolidadoDetalle():ST.mesData[mesF];
   if(!d) return '<div style="padding:24px;text-align:center;color:var(--muted);font-size:12px">Sin datos</div>';
@@ -4107,7 +4107,10 @@ function renderReportes(){
 // imprime desde un iframe oculto (no window.open) para que no lo frene el
 // bloqueador de popups después de los await del mayor contable.
 function eerrAreasDisponibles(){
-  if(ST.role==='lideres') return {comerciales:[ST.area],staff:[]};
+  if(ST.role==='lideres'){
+    if(STAFF_AREAS.includes(ST.area)) return {comerciales:[],staff:[ST.area]};
+    return {comerciales:[ST.area],staff:[]};
+  }
   return {comerciales:[...TODAS_AREAS],staff:[...STAFF_AREAS]};
 }
 function buildEERRConsolidadoHTML(){
@@ -6560,11 +6563,14 @@ async function loadData(){
 
 document.querySelectorAll('.nav-item').forEach(el=>el.addEventListener('click',()=>switchTab(el.dataset.tab)));
 document.getElementById('refresh-btn').addEventListener('click',loadData);
-document.getElementById('logout-btn').addEventListener('click',()=>{
-  // Si no se borra acá, la sesión guardada (ver DASH_SESION_KEY más abajo)
-  // haría que el reload vuelva a loguear solo, sin pedir contraseña --
-  // "logout" tiene que ser un logout de verdad.
-  try{ localStorage.removeItem(DASH_SESION_KEY); }catch(e){}
+document.getElementById('logout-btn').addEventListener('click',async()=>{
+  // Si no se borra la cuenta del cache de MSAL, el reload la encontraría
+  // de nuevo (ver intentarSesionGuardadaDash más abajo) y volvería a
+  // loguear sola -- "logout" tiene que ser un logout de verdad.
+  try{
+    const cuenta=msalApp.getActiveAccount()||msalApp.getAllAccounts()[0];
+    if(cuenta) await msalApp.logoutPopup({account:cuenta});
+  }catch(e){}
   location.reload();
 });
 
@@ -7739,78 +7745,115 @@ async function enviarMensajeChatIA(){
   input.focus();
 }
 
-// ── Contraseña de acceso ──────────────────────────────────────────
-// Solo tapa la pantalla del dashboard: la hoja de Google sigue publicada
-// como CSV público, así que esto no es una protección real de los datos.
-// Tampoco restringe qué datos se cargan — loadData() siempre trae las
-// 4 áreas; para un líder de área, se filtra AREAS después de loguearse
-// (afecta todos los totales y gráficos que iteran sobre AREAS) y se
-// ocultan las pestañas que no le corresponden.
-const DASH_PASSWORDS={
-  'costos.nx2026':{area:null},        // acceso completo, ve todo
-  'costosmesa!':{area:'Mesa'},
-  'costosfas.nx':{area:'FAs'},
-  'costosbcacorpo':{area:'Banca Corporativa'},
-  'costosbprivada':{area:'Banca Privada'},
+// ── Acceso con Microsoft (Entra ID / Azure AD) ─────────────────────
+// Reemplaza las contraseñas compartidas por login real con la cuenta de
+// Microsoft de Neix -- MSAL.js corriendo 100% en el navegador (sin
+// backend: el App Registration es "Single-page application", flujo
+// Authorization Code + PKCE). Esto tampoco es una protección real de LOS
+// DATOS: la hoja de Google sigue publicada como CSV público, así que
+// loadData() siempre trae las 4 áreas -- lo que cambia es que ahora
+// identificamos a la persona real (no una contraseña compartida) antes
+// de decidir qué le mostramos.
+const MSAL_CLIENT_ID='aed88104-f3c6-4297-acd8-0bcd57054c9b';
+const MSAL_TENANT_ID='a719c112-0ddd-4fd9-9dc4-a92568a689c5';
+const msalApp=new msal.PublicClientApplication({
+  auth:{
+    clientId:MSAL_CLIENT_ID,
+    authority:`https://login.microsoftonline.com/${MSAL_TENANT_ID}`,
+    redirectUri:window.location.origin+window.location.pathname,
+  },
+  cache:{cacheLocation:'localStorage',storeAuthStateInCookie:false},
+});
+// Lista blanca manual: solo estos emails entran, aunque sean del tenant
+// de Neix (a pedido explícito -- "que solo puedan acceder los que yo te
+// diga"). área:null = acceso completo (ve todo, como costos.nx2026
+// antes). Las áreas de staff (ver STAFF_AREAS) son soporte nuevo: antes
+// ningún líder podía ver "Áreas de Staff" (ver buildGastosAreaTableHTML).
+const DASH_ACCESO_POR_EMAIL={
+  'lfeit@neix.com.ar':{area:null},
+  'lm@neix.com.ar':{area:null},
+  'eg@neix.com.ar':{area:null},
+  'imendiberri@neix.com.ar':{area:'Mesa'},
+  'fl@neix.com.ar':{area:'Banca Corporativa'},
+  'nfurlani@neix.com.ar':{area:'Banca Privada'},
+  'ssicouly@neix.com.ar':{area:'FAs'},
+  'ssantangelo@neix.com.ar':{area:'RRHH'},
+  'so@neix.com.ar':{area:'Back Office'},
+  'eghezzi@neix.com.ar':{area:'IT'},
+  'mconcettoni@neix.com.ar':{area:'IT'},
+  'sf@neix.com.ar':{area:'Administración'},
 };
-// Sesión guardada en localStorage (navegador/dispositivo) para no pedir la
-// contraseña de nuevo en cada visita -- expira a las 24hs de la ÚLTIMA vez
-// que se usó el dashboard (se renueva en cada carga, no es un timer fijo
-// desde el primer login). Guarda la contraseña en sí (no el área ya
-// resuelta): si en el futuro se cambia o se da de baja una contraseña,
-// la sesión guardada queda invalidada sola al no encontrarla más en
-// DASH_PASSWORDS, sin lógica aparte.
-const DASH_SESION_KEY='dash_sesion';
-const DASH_SESION_MS=24*60*60*1000;
-function iniciarSesionDash(cfg,password){
+function iniciarSesionDash(cfg,email){
+  let esLiderStaff=false;
   if(cfg.area){
     ST.role='lideres';
     ST.area=cfg.area;
-    AREAS.length=0;AREAS.push(cfg.area);
-    let permitidas=cfg.area==='Banca Privada'?['por-mes','detalle','analisis','capn','analisis_capn','reportes']:['por-mes','detalle','analisis','reportes'];
-    if(cfg.area==='Mesa') permitidas=[...permitidas,'quant'];
-    aplicarRestriccionesDeRol(permitidas);
+    esLiderStaff=STAFF_AREAS.includes(cfg.area);
+    if(esLiderStaff){
+      // Mismo truco que con AREAS para líderes comerciales: achicar el
+      // array global a solo esta área hace que todo lo que ya itera sobre
+      // STAFF_AREAS (la matriz de "Áreas de Staff", el desglose del EERR,
+      // cargarProveedoresStaffRubro, etc.) quede restringido sin tener
+      // que tocar cada uno de esos lugares por separado.
+      STAFF_AREAS.length=0;STAFF_AREAS.push(cfg.area);
+      // Reportes Mensuales (impresión del EERR) queda afuera a pedido --
+      // un líder de staff solo ve "Áreas de Staff".
+      aplicarRestriccionesDeRol(['gastos-area']);
+      switchTab('gastos-area');
+    } else {
+      AREAS.length=0;AREAS.push(cfg.area);
+      let permitidas=cfg.area==='Banca Privada'?['por-mes','detalle','analisis','capn','analisis_capn','reportes']:['por-mes','detalle','analisis','reportes'];
+      if(cfg.area==='Mesa') permitidas=[...permitidas,'quant'];
+      aplicarRestriccionesDeRol(permitidas);
+    }
   }
-  try{ localStorage.setItem(DASH_SESION_KEY,JSON.stringify({password,ts:Date.now()})); }catch(e){}
   document.getElementById('auth-gate').remove();
   loadData();
-  initChatIA();
+  // El chat (api/chat.js) todavía solo sabe de las 4 áreas comerciales --
+  // para un líder de área de staff, herramientasPermitidas() del backend
+  // no tiene ningún caso pensado para "IT"/"RRHH"/etc., así que mejor no
+  // ofrecerlo todavía que darle una experiencia rota.
+  if(!esLiderStaff) initChatIA();
 }
-document.getElementById('auth-form').addEventListener('submit',e=>{
-  e.preventDefault();
-  const input=document.getElementById('auth-pass');
+function mostrarErrorAuth(msg){
   const err=document.getElementById('auth-err');
-  const cfg=DASH_PASSWORDS[input.value];
-  if(cfg){
-    iniciarSesionDash(cfg,input.value);
-  } else {
-    err.style.display='block';
-    input.value='';
-    input.focus();
+  if(!err) return;
+  err.textContent=msg;
+  err.style.display='block';
+}
+async function iniciarSesionConMicrosoft(){
+  const btn=document.getElementById('ms-login-btn');
+  const err=document.getElementById('auth-err');
+  if(err) err.style.display='none';
+  if(btn){ btn.disabled=true; btn.style.opacity='.6'; }
+  try{
+    const resp=await msalApp.loginPopup({scopes:['User.Read'],prompt:'select_account'});
+    const email=(resp.account.username||'').trim().toLowerCase();
+    const cfg=DASH_ACCESO_POR_EMAIL[email];
+    if(!cfg){
+      mostrarErrorAuth(`La cuenta ${resp.account.username} no tiene acceso a este dashboard. Pedí que te agreguen.`);
+      try{ await msalApp.logoutPopup({account:resp.account}); }catch(e){}
+      return;
+    }
+    msalApp.setActiveAccount(resp.account);
+    iniciarSesionDash(cfg,email);
+  }catch(e){
+    mostrarErrorAuth('No se pudo iniciar sesión con Microsoft. Probá de nuevo.');
+  }finally{
+    if(btn){ btn.disabled=false; btn.style.opacity='1'; }
   }
-});
-document.getElementById('auth-pass-toggle').addEventListener('click',()=>{
-  const inp=document.getElementById('auth-pass');
-  const btn=document.getElementById('auth-pass-toggle');
-  const showing=inp.type==='text';
-  inp.type=showing?'password':'text';
-  btn.innerHTML=showing
-    ?`<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.3"/></svg>`
-    :`<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.3"/><path d="M2 2l12 12" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`;
-  btn.setAttribute('aria-label',showing?'Mostrar contraseña':'Ocultar contraseña');
-});
-// Se intenta DESPUÉS de registrar los listeners de arriba -- si hay sesión
-// guardada válida, iniciarSesionDash() saca el #auth-gate del DOM (junto
-// con #auth-form y #auth-pass-toggle, que ya quedaron escuchados sin
-// problema porque el remove() todavía no pasó).
+}
+// Sesión silenciosa: MSAL ya guarda la cuenta en localStorage (cache
+// propio), así que alcanza con mirar si hay una cuenta -- sin esto,
+// habría que loguearse de nuevo en cada visita/recarga.
 (function intentarSesionGuardadaDash(){
-  let saved;
-  try{ saved=JSON.parse(localStorage.getItem(DASH_SESION_KEY)||'null'); }catch(e){ saved=null; }
-  if(!saved||!saved.password||!saved.ts) return;
-  if(Date.now()-saved.ts>DASH_SESION_MS){ try{ localStorage.removeItem(DASH_SESION_KEY); }catch(e){} return; }
-  const cfg=DASH_PASSWORDS[saved.password];
+  const cuentas=msalApp.getAllAccounts();
+  if(!cuentas.length) return;
+  const email=(cuentas[0].username||'').trim().toLowerCase();
+  const cfg=DASH_ACCESO_POR_EMAIL[email];
   if(!cfg) return;
-  iniciarSesionDash(cfg,saved.password);
+  msalApp.setActiveAccount(cuentas[0]);
+  iniciarSesionDash(cfg,email);
 })();
 document.getElementById('auth-pass')?.focus();
 </script>
