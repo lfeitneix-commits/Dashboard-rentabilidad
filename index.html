@@ -7100,13 +7100,22 @@ async function mayorContableChatIA(mes,mep){
 // de comprobante/factura y cualquier prefijo "TC: NNNN" para poder sumar
 // por nombre real.
 function proveedorCanonicoChatIA(concepto){
-  // NYSE y GitHub (con sus variantes mal tipeadas "GIBHUB"/"GIBHUD"
-  // vistas en vivo) se normalizan SIEMPRE a su nombre real, matchee o no
-  // el regex de comprobante de abajo -- sin esto, la misma reversa
-  // ("COMPRAS NYSE MARKET INC 0", sin comprobante real) quedaba como su
-  // propia fila suelta en vez de netearse contra el cargo que corrige.
+  // Proveedores/suscripciones recurrentes que se normalizan SIEMPRE a su
+  // nombre real, matchee o no el regex de comprobante de abajo -- sin
+  // esto, la misma reversa (ej. "COMPRAS NYSE MARKET INC 0", sin
+  // comprobante real) quedaba como su propia fila suelta en vez de
+  // netearse contra el cargo que corrige, y variantes mal tipeadas del
+  // mismo proveedor ("GIBHUB"/"GIBHUD"/"GUTHUB" por GitHub, "LINKEDN" por
+  // LinkedIn) quedaban como filas separadas en vez de sumarse en una sola
+  // (visto en vivo: Adobe/Starlink partidos en 3-4 filas por llevar un
+  // texto manual distinto cada vez -- "PAGO ADOBE - MARTIN C", "PAGO
+  // ADOBE - MARTIN", "PAGO ADOBE MARTIN").
   if(/nyse/i.test(concepto)) return 'NYSE';
-  if(/git\s*hub|gib\s*hu[bd]/i.test(concepto)) return 'GitHub';
+  if(/git\s*hub|gib\s*hu[bd]|guthub/i.test(concepto)) return 'GitHub';
+  if(/adobe/i.test(concepto)) return 'Adobe';
+  if(/starlink/i.test(concepto)) return 'Starlink';
+  if(/\bslack\b/i.test(concepto)) return 'Slack';
+  if(/linked\s*i?n/i.test(concepto)) return 'LinkedIn';
   const m=/^(COMPRAS|PAGOS)\s+(.+?)\s+\d{1,6}-\d{2,8}\b/i.exec(concepto);
   // Si no hay comprobante real con el formato de arriba (ej. el número
   // quedó cortado por el límite de ancho de la celda en el export CSV, o
