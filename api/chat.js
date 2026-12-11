@@ -262,6 +262,30 @@ const TOOLS = [
     },
   },
   {
+    name: "obtener_gastos_area_staff",
+    description:
+      "Gastos de UN área de STAFF (Back Office, IT, Administración, RRHH, MKTG o Performance) por rubro, en " +
+      "un mes puntual o \"__consolidado__\" -- la misma información que la vista 'Áreas de Staff' del " +
+      "dashboard, con el proveedor real detrás de cada rubro cuando está disponible. Las áreas de staff NO " +
+      "facturan (sin ingresos/margen) y este gasto es justamente lo que se PRORRATEA hacia las 4 áreas " +
+      "comerciales (no al revés) -- no calcules ni menciones márgenes para una de estas áreas. Usar esta " +
+      "herramienta (no obtener_datos_area, que es para las 4 áreas comerciales) para cualquier pregunta " +
+      "sobre gastos de una de estas 6 áreas. Para un líder de área de staff, siempre devuelve su propia área " +
+      "(ignora cualquier otra que pida).",
+    input_schema: {
+      type: "object",
+      properties: {
+        area: {
+          type: "string",
+          enum: ["Back Office", "IT", "Administración", "RRHH", "MKTG", "Performance"],
+          description: "Área de staff. Se ignora para un líder de área de staff (siempre se usa la suya).",
+        },
+        mes: { type: "string", description: "Nombre del mes en español (ej. \"Agosto\") o \"__consolidado__\"" },
+      },
+      required: ["mes"],
+    },
+  },
+  {
     name: "obtener_tipo_cambio",
     description:
       "Dólar MEP de cierre de un mes puntual, o de todos los meses cargados si se pasa \"__consolidado__\" -- " +
@@ -394,6 +418,11 @@ const TOOLS = [
   },
 ];
 
+// Mismos 6 nombres que STAFF_AREAS en index.html -- repetido acá porque
+// este archivo corre en otro runtime (Edge Function), sin acceso al
+// estado del dashboard.
+const STAFF_AREAS_SERVER = ["Back Office", "IT", "Administración", "RRHH", "MKTG", "Performance"];
+
 // El SYSTEM_PROMPT es estático (no sabe quién pregunta) -- sin esto, un
 // líder de área que pregunta "¿cómo viene mi área?" obliga al modelo a
 // adivinar cuál es su área probando herramientas una por una hasta que
@@ -405,6 +434,14 @@ const TOOLS = [
 function contextoRolPrompt(rol) {
   const esArea = !!(rol && rol.esArea);
   const area = rol && rol.area;
+  const esStaff = esArea && STAFF_AREAS_SERVER.includes(area);
+  if (esStaff) {
+    return (
+      `\n\n## Usuario actual\nQuien te está consultando ahora es el líder/responsable del área de STAFF ${area} (login de área, acceso restringido a esa área). ` +
+      `Cuando pregunte por "mi área", "nosotros", "nuestro gasto", etc., referite a ${area} directamente -- no se lo preguntes ni lo adivines probando herramientas con otras áreas. ` +
+      `${area} NO factura (no tiene ingresos, margen, cost to income ni resultado -- es un área de soporte, no comercial) y su gasto es justamente lo que se PRORRATEA hacia las 4 áreas comerciales, no un prorrateo que reciba. Usá obtener_gastos_area_staff (no obtener_datos_area, que es solo para las 4 áreas comerciales) para cualquier pregunta sobre su gasto, por rubro o proveedor.`
+    );
+  }
   if (esArea && area) {
     return (
       `\n\n## Usuario actual\nQuien te está consultando ahora es el líder/responsable del área ${area} (login de área, acceso restringido a esa área). ` +
@@ -420,7 +457,15 @@ function contextoRolPrompt(rol) {
 function herramientasPermitidas(rol) {
   const esArea = !!(rol && rol.esArea);
   const area = rol && rol.area;
+  const esStaff = esArea && STAFF_AREAS_SERVER.includes(area);
   return TOOLS.filter((t) => {
+    if (t.name === "obtener_gastos_area_staff") return !esArea || esStaff;
+    if (esStaff) {
+      // Un líder de staff solo puede llamar obtener_gastos_area_staff (ya
+      // manejado arriba) -- el resto de las herramientas son de las áreas
+      // comerciales o de toda la compañía, ninguna tiene sentido para él.
+      return false;
+    }
     if (
       [
         "obtener_ranking_rubros",

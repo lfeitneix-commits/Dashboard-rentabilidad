@@ -6949,6 +6949,7 @@ function etiquetaPasoChatIA(nombre,args){
     case 'obtener_evolucion_rubros': return 'Evolución de rubros';
     case 'obtener_capital_n': return `Datos de Capital N${conPeriodo}`;
     case 'obtener_datos_area': return `Datos${conArea}${conPeriodo}`;
+    case 'obtener_gastos_area_staff': return `Gastos de staff${conArea}${conPeriodo}`;
     case 'obtener_tipo_cambio': return `Tipo de cambio${conPeriodo}`;
     case 'obtener_eerr_completo': return `EERR completo${conPeriodo}`;
     case 'obtener_gastos_fijos_completo': return 'Gastos fijos';
@@ -7326,6 +7327,38 @@ async function ejecutarHerramientaChatIA(name,args){
         return {error:`Área inválida o no disponible para tu rol: "${args.area}". Áreas disponibles: ${AREAS.join(', ')}`};
       }
       return {...calcularDatosArea(args.area), nota:NOTA_CAMPOS};
+    }
+    case 'obtener_gastos_area_staff':{
+      // Un líder de área de staff siempre usa la suya (STAFF_AREAS ya
+      // viene achicada a esa sola área, ver iniciarSesionDash) -- para
+      // acceso completo, se valida contra la lista completa.
+      const areaPedida=ST.role==='lideres'?ST.area:args.area;
+      if(!areaPedida||!STAFF_AREAS.includes(areaPedida)){
+        return {error:`Área de staff inválida o no disponible: "${args.area||''}". Áreas disponibles: ${STAFF_AREAS.join(', ')}`};
+      }
+      const mesArg=args.mes||'__consolidado__';
+      const periodoInterno=mesArg==='__consolidado__'?'__acum__':mesArg;
+      if(periodoInterno!=='__acum__'&&!ST.meses.includes(periodoInterno)){
+        return {error:`No hay datos cargados para "${mesArg}". Meses disponibles: ${ST.meses.join(', ')}`};
+      }
+      // Misma lógica ya validada que arma la Hoja 1 (egresos por rubro) y
+      // la Hoja 2 (proveedor real) del EERR impreso para áreas de staff --
+      // ningún cálculo nuevo, solo se reusa.
+      const cols=eerrColumnas(periodoInterno);
+      const modelo=await eerrModeloStaff(areaPedida,cols);
+      const totalEgresos=modelo.totalEgresos.reduce((s,v)=>s+v,0);
+      const porRubro=modelo.lineas.filter(l=>l.tipo==='linea')
+        .map(l=>({rubro:l.label,monto:l.vals.reduce((s,v)=>s+v,0)}))
+        .sort((a,b)=>b.monto-a.monto);
+      const lineasDesglose=await eerrDesgloseProveedor(areaPedida,periodoInterno);
+      const proveedoresDestacados=lineasDesglose.filter(l=>l.tipo==='proveedor')
+        .sort((a,b)=>Math.abs(b.total)-Math.abs(a.total)).slice(0,15)
+        .map(l=>({proveedor:l.label,monto:l.total}));
+      return {
+        area:areaPedida, mes:mesArg,
+        totalEgresos, porRubro, proveedoresDestacados,
+        nota:'Área de staff: sin facturación/ingresos propios. Este gasto es lo que se PRORRATEA hacia las 4 áreas comerciales (no un prorrateo que esta área reciba).',
+      };
     }
     case 'obtener_tipo_cambio':{
       const isCons=args.mes==='__consolidado__';
@@ -7833,11 +7866,7 @@ function iniciarSesionDash(cfg,email){
   }
   document.getElementById('auth-gate').remove();
   loadData();
-  // El chat (api/chat.js) todavía solo sabe de las 4 áreas comerciales --
-  // para un líder de área de staff, herramientasPermitidas() del backend
-  // no tiene ningún caso pensado para "IT"/"RRHH"/etc., así que mejor no
-  // ofrecerlo todavía que darle una experiencia rota.
-  if(!esLiderStaff) initChatIA();
+  initChatIA();
 }
 function mostrarErrorAuth(msg){
   const err=document.getElementById('auth-err');
