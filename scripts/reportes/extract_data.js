@@ -48,9 +48,27 @@ class ChartStub {
 }
 ChartStub.defaults = { font: {}, plugins: { legend: { labels: {} } } };
 ChartStub.register = () => {};
+// El <script> de index.html ahora instancia msal.PublicClientApplication a
+// nivel de módulo (login con Microsoft, ver msalApp/msalListo) -- esta VM
+// nunca carga el script real de @azure/msal-browser (viene de un <script
+// src> externo, extractScript() solo toma el <script> inline), así que sin
+// este stub "msal is not defined" rompe la extracción entera. Solo hacen
+// falta los métodos que el código llama a nivel de módulo o en la IIFE de
+// sesión guardada (ver intentarSesionGuardadaDash): extract_data.js no
+// simula un login real, solo necesita que esto no explote.
+class MsalStub {
+  constructor(cfg) { this._cfg = cfg; }
+  async initialize() {}
+  async loginPopup() { return { account: null }; }
+  async logoutPopup() {}
+  getAllAccounts() { return []; }
+  setActiveAccount() {}
+  getActiveAccount() { return null; }
+}
+const msalStub = { PublicClientApplication: MsalStub };
 
 const sandbox = {
-  document: fakeDocument, window: {}, location: { reload() {} }, Chart: ChartStub, XLSX: {},
+  document: fakeDocument, window: {}, location: { reload() {} }, Chart: ChartStub, XLSX: {}, msal: msalStub,
   fetch, AbortController, console, setTimeout, clearTimeout, Intl, TextDecoder, Promise, Set, Map,
   Math, JSON, Date, Object, Array, String, Number, RegExp, parseFloat, parseInt, isNaN, URLSearchParams,
 };
