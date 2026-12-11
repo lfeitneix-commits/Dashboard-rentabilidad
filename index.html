@@ -6582,6 +6582,7 @@ document.getElementById('logout-btn').addEventListener('click',async()=>{
   // de nuevo (ver intentarSesionGuardadaDash más abajo) y volvería a
   // loguear sola -- "logout" tiene que ser un logout de verdad.
   try{
+    await msalListo;
     const cuenta=msalApp.getActiveAccount()||msalApp.getAllAccounts()[0];
     if(cuenta) await msalApp.logoutPopup({account:cuenta});
   }catch(e){}
@@ -7782,6 +7783,11 @@ const msalApp=new msal.PublicClientApplication({
   },
   cache:{cacheLocation:'localStorage',storeAuthStateInCookie:false},
 });
+// MSAL v3 exige inicializar antes de llamar cualquier otro método (si
+// no, tira "uninitialized_public_client_application") -- se guarda la
+// promesa UNA vez así todo lo que use msalApp espera lo mismo sin
+// disparar initialize() más de una vez.
+const msalListo=msalApp.initialize();
 // Lista blanca manual: solo estos emails entran, aunque sean del tenant
 // de Neix (a pedido explícito -- "que solo puedan acceder los que yo te
 // diga"). área:null = acceso completo (ve todo, como costos.nx2026
@@ -7845,6 +7851,7 @@ async function iniciarSesionConMicrosoft(){
   if(err) err.style.display='none';
   if(btn){ btn.disabled=true; btn.style.opacity='.6'; }
   try{
+    await msalListo;
     const resp=await msalApp.loginPopup({scopes:['User.Read'],prompt:'select_account'});
     const email=(resp.account.username||'').trim().toLowerCase();
     const cfg=DASH_ACCESO_POR_EMAIL[email];
@@ -7871,7 +7878,8 @@ async function iniciarSesionConMicrosoft(){
 // Sesión silenciosa: MSAL ya guarda la cuenta en localStorage (cache
 // propio), así que alcanza con mirar si hay una cuenta -- sin esto,
 // habría que loguearse de nuevo en cada visita/recarga.
-(function intentarSesionGuardadaDash(){
+(async function intentarSesionGuardadaDash(){
+  await msalListo;
   const cuentas=msalApp.getAllAccounts();
   if(!cuentas.length) return;
   const email=(cuentas[0].username||'').trim().toLowerCase();
