@@ -288,17 +288,8 @@ tbody tr[style*="display: none"],tbody tr[style*="display:none"]{visibility:hidd
 /* ── Pantalla de acceso (login con Microsoft) ─────────────────── */
 @keyframes authHeroIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 @keyframes authBtnIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
-@keyframes authGlowPulse{0%,100%{opacity:.85;transform:scale(1)}50%{opacity:1;transform:scale(1.06)}}
 #auth-gate{background:var(--grafito)}
 #auth-hero{position:relative;text-align:center;margin-bottom:40px;padding:40px 20px}
-#auth-glow{
-  position:absolute;inset:0;z-index:0;filter:blur(38px);pointer-events:none;
-  animation:authGlowPulse 6s ease-in-out infinite;
-  background:
-    radial-gradient(ellipse 60% 55% at 28% 35%,rgba(171,25,48,.55),transparent 70%),
-    radial-gradient(ellipse 55% 50% at 72% 60%,rgba(71,103,133,.45),transparent 70%),
-    radial-gradient(ellipse 50% 45% at 50% 85%,rgba(0,72,54,.4),transparent 70%);
-}
 #auth-heading{
   position:relative;z-index:1;margin:0;font-family:'DM Sans',sans-serif;
   font-weight:700;font-size:34px;line-height:1.28;color:#fff;letter-spacing:-.01em;
@@ -318,7 +309,6 @@ tbody tr[style*="display: none"],tbody tr[style*="display:none"]{visibility:hidd
 <body>
 <div id="auth-gate" style="position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px">
   <div id="auth-hero">
-    <div id="auth-glow"></div>
     <h1 id="auth-heading">Ingresá al<br>Dashboard de Rentabilidad</h1>
     <div id="auth-sub">Con tu cuenta de Microsoft de Neix</div>
   </div>
@@ -7862,7 +7852,14 @@ async function iniciarSesionConMicrosoft(){
     msalApp.setActiveAccount(resp.account);
     iniciarSesionDash(cfg,email);
   }catch(e){
-    mostrarErrorAuth('No se pudo iniciar sesión con Microsoft. Probá de nuevo.');
+    // Si la persona cerró el popup sola, no es un error real -- no hace
+    // falta mostrarle nada.
+    if(e&&(e.errorCode==='user_cancelled'||e.errorCode==='popup_window_error')&&/cancel|closed/i.test(e.errorMessage||'')) {
+      // no-op
+    } else {
+      const detalle=e&&(e.errorCode||e.message)?` (${e.errorCode||e.message})`:'';
+      mostrarErrorAuth(`No se pudo iniciar sesión con Microsoft. Probá de nuevo.${detalle}`);
+    }
   }finally{
     if(btn){ btn.disabled=false; btn.style.opacity='1'; }
   }
