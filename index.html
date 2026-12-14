@@ -4675,7 +4675,12 @@ function eerrPdfTablaResumen(doc,y,modelo,ingTot,egrTot){
       if(kind==='subt'){ data.cell.styles.fontStyle='bold'; }
       if(kind==='totgasto'){ data.cell.styles.fontStyle='bold';data.cell.styles.textColor=EERR_PDF_BORDEAUX; }
       if(kind==='res'){ data.cell.styles.fontStyle='bold';data.cell.styles.fillColor=[247,245,243]; }
-      if(kind==='resfinal'){ data.cell.styles.fontStyle='bold';data.cell.styles.textColor=EERR_PDF_BORDEAUX; }
+      // Resultado final (ej. "Resultado neto"/"RESULTADO DESPUÉS DE
+      // IMPUESTOS"): bold + fondo gris como cualquier otro resultado, SIN
+      // bordeaux -- el rojo queda reservado para gastos (ver 'totgasto'),
+      // no para un resultado que puede ser positivo (a pedido explícito:
+      // "no me pongas todo el rojo, solo los gastos").
+      if(kind==='resfinal'){ data.cell.styles.fontStyle='bold';data.cell.styles.fillColor=[247,245,243]; }
     },
   });
 }
