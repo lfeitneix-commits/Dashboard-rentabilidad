@@ -1427,10 +1427,13 @@ function buildAgg(rows,nameCol,numCol,notesCol){
     }
   });
   AREAS.forEach(a=>{
-    // Para un líder de área todavía no está definida la metodología de
-    // asignación de indirectos por área -- se le muestra el resultado
-    // solo con sus gastos directos, sin la porción de indirectos.
-    if(ST.role==='lideres'){
+    // A pedido explícito, un líder de área COMERCIAL ya ve el resultado
+    // completo (con su porción de indirectos incluida), igual que acceso
+    // total -- antes solo veía el resultado con gastos directos. Un líder
+    // de staff no tiene AREAS propio (ve STAFF_AREAS en su lugar; AREAS
+    // sigue siendo las 4 comerciales en su sesión) así que este cálculo,
+    // aunque corre, no se le muestra en ningún lado.
+    if(ST.role==='lideres'&&STAFF_AREAS.includes(ST.area)){
       agg[a].gastos_ind=0;
       agg[a].resultado=agg[a].ingresos-agg[a].gastos_dir;
     }
@@ -1457,7 +1460,11 @@ function filasSoloDirectas(md){
 }
 function filasDirectasLideres(md){
   if(!md) return [];
-  if(ST.role!=='lideres') return md.rows;
+  // Un líder de área comercial ya ve también sus indirectos (ver buildAgg/
+  // eerrModeloComercial) -- esta función solo sigue filtrando a "solo
+  // directas" para un líder de staff (defensivo: nunca llega hasta acá en
+  // la práctica, ese rol usa otras pestañas/funciones).
+  if(!(ST.role==='lideres'&&STAFF_AREAS.includes(ST.area))) return md.rows;
   return filasSoloDirectas(md);
 }
 
@@ -1796,10 +1803,11 @@ function mkStacked(id,meses,mesData){
 function mkCost(id,areas,data){
   dc(id);const ctx=document.getElementById(id);if(!ctx)return;
   const shortLabels=areas.map(a=>a.replace('Banca Corporativa','B. Corp.').replace('Banca Privada','B. Privada').replace('FAs','FAs'));
-  // Para un líder de área todavía no se muestran indirectos (ver buildAgg)
-  // -- data[a].gastos_ind ya viene en 0, no tiene sentido mostrar esa serie.
-  const datasetsCost=[{label:'G. Directos',data:areas.map(a=>data[a].gastos_dir),backgroundColor:'#476785',borderRadius:4,stack:'c'}];
-  if(ST.role!=='lideres') datasetsCost.push({label:'G. Indirectos',data:areas.map(a=>data[a].gastos_ind),backgroundColor:'#9A8E7D',borderRadius:4,stack:'c'});
+  // Un líder de área comercial ya ve también Gastos Indirectos (ver
+  // buildAgg) -- esta función siempre se llama con AREAS (comerciales),
+  // nunca con STAFF_AREAS, así que no hace falta distinguir acá.
+  const datasetsCost=[{label:'G. Directos',data:areas.map(a=>data[a].gastos_dir),backgroundColor:'#476785',borderRadius:4,stack:'c'},
+    {label:'G. Indirectos',data:areas.map(a=>data[a].gastos_ind),backgroundColor:'#9A8E7D',borderRadius:4,stack:'c'}];
   rc(id,new Chart(ctx,{type:'bar',data:{labels:shortLabels,datasets:datasetsCost},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'top'},tooltip:{callbacks:{label:c=>' '+$c(c.raw)}}},
     scales:{x:{type:'category',grid:{display:false},stacked:true,ticks:{font:{size:10},maxRotation:0}},y:{grid:{color:'#E8E6E3'},stacked:true,ticks:{callback:v=>$c(v,true),font:{family:'DM Mono',size:10}}}}}}));
 }
@@ -1903,14 +1911,12 @@ function areaTable(data,capn){
   const tN=AREAS.reduce((s,a)=>s+data[a].gastos_ind,0);
   const tMg=tI?(tR/tI*100):0;
   const tMgOp=tI?((tI-tD)/tI*100):0;
-  // Para un líder de área todavía no se muestran indirectos (ver buildAgg) --
-  // se saca la fila entera en vez de mostrarla en 0. "Margen operativo" (ya
-  // usaba solo gastos_dir) queda igual a "Margen" en ese caso -- redundante
-  // pero no incorrecto, se deja para no tocar de más.
+  // Un líder de área comercial ya ve también la fila de G. Indirectos
+  // (ver buildAgg) -- esta tabla siempre se arma con AREAS (comerciales).
   const rows=[
     {label:'Ingresos',      key:'ingresos',   fmt:a=>fmt(data[a].ingresos),   capnFmt:capn?()=>fmt(capn.ingresos):null,   total:fmt(tI),  cls:''},
     {label:'G. Directos',   key:'gastos_dir', fmt:a=>fmt(data[a].gastos_dir), capnFmt:capn?()=>fmt(capn.gastos_dir):null, total:fmt(tD),  cls:''},
-    ...(ST.role==='lideres'?[]:[{label:'G. Indirectos', key:'gastos_ind', fmt:a=>fmt(data[a].gastos_ind), capnFmt:capn?()=>'—':null, total:fmt(tN), cls:''}]),
+    {label:'G. Indirectos', key:'gastos_ind', fmt:a=>fmt(data[a].gastos_ind), capnFmt:capn?()=>'—':null, total:fmt(tN), cls:''},
     {label:'Egresos',       key:'egresos',    fmt:a=>fmt(data[a].egresos),    capnFmt:capn?()=>fmt(capn.egresos):null,    total:fmt(tE),  cls:''},
     {label:'Resultado',     key:'resultado',  fmt:a=>`<span class="${sgn(data[a].resultado)}">${fmt(data[a].resultado)}</span>`, capnFmt:capn?()=>`<span class="${sgn(capn.resultado)}">${fmt(capn.resultado)}</span>`:null, total:`<span class="${sgn(tR)}">${fmt(tR)}</span>`, cls:''},
     {label:'Margen',        key:'margen',     fmt:a=>{const m=data[a].ingresos?(data[a].resultado/data[a].ingresos*100):0;return`<span class="chip ${sgn(m)}">${m.toFixed(1)}%</span>`;}, capnFmt:capn?()=>{const m=capn.ingresos?(capn.resultado/capn.ingresos*100):0;return`<span class="chip ${sgn(m)}">${m.toFixed(1)}%</span>`;}:null, total:`<span class="chip ${sgn(tMg)}">${tMg.toFixed(1)}%</span>`, cls:''},
@@ -2067,7 +2073,7 @@ function renderDetalle(){
         <div class="tc-hd-r">
           <button class="export-btn" onclick="exportDetalle()"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 2v8M5 7l3 3 3-3M2 12v1a1 1 0 001 1h10a1 1 0 001-1v-1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Excel</button>
           <div class="search-wrap"><svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10.5 10.5l3 3" stroke-linecap="round"/></svg><input class="search-input" id="det-search" type="text" placeholder="Buscar cuenta…" autocomplete="off"/><div class="search-clear" id="det-search-clear" onclick="clearDetSearch()"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></div></div>
-          <select class="filter-sel" id="det-tipo"><option>Todos los tipos</option><option>Facturación</option><option>Gastos directos</option>${ST.role==='lideres'?'':'<option>Gastos indirectos</option>'}</select>
+          <select class="filter-sel" id="det-tipo"><option>Todos los tipos</option><option>Facturación</option><option>Gastos directos</option>${ST.role==='lideres'&&STAFF_AREAS.includes(ST.area)?'':'<option>Gastos indirectos</option>'}</select>
           <select class="filter-sel" id="det-area"><option>Todas las áreas</option>${AREAS.map(a=>`<option>${a}</option>`).join('')}</select>
         </div>
       </div>
@@ -2329,10 +2335,13 @@ function buildDetalleTable(mesF,tipoF,areaF,searchQ){
     </tr>`;
   }
 
-  // Para un líder de área todavía no se muestran los indirectos (la
-  // asignación por área no está definida) -- se ocultan sin importar qué
-  // tipo esté elegido en el filtro.
-  const ocultarIndirectos=ST.role==='lideres';
+  // A pedido explícito, un líder de área COMERCIAL ya ve también sus
+  // gastos indirectos (antes solo veía directos) -- la asignación por
+  // área comercial de los indirectos sí está definida (eerrModeloComercial
+  // ya la usa para el PDF). Un líder de área de STAFF nunca llega a esta
+  // pestaña (no está en su lista de tabs permitidos), pero se deja la
+  // guarda igual, por las dudas.
+  const ocultarIndirectos=ST.role==='lideres'&&STAFF_AREAS.includes(ST.area);
   let sectionVisible=!tipoFilter;
   let currentSecId=null;
   let currentSecTipo=null;
@@ -2486,11 +2495,8 @@ function buildDetalleTable(mesF,tipoF,areaF,searchQ){
   });
 
   // ── FILAS DEL PIE: nombres y valores vienen del sheet ──
-  // Para un líder de área estas filas (Gastos Totales/Resultado antes-después
-  // de impuestos/Impuestos) cierran con los indirectos adentro -- ya se
-  // muestra "RESULTADO SUBTOTAL DIRECTOS" arriba (subtotal_dir), que es el
-  // resultado solo con gastos directos, así que estas se ocultan para no
-  // mostrar un número que mezcla algo que no se está viendo en el detalle.
+  // Gastos Totales/Resultado antes-después de impuestos/Impuestos -- ya
+  // visibles para un líder de área comercial (ver ocultarIndirectos arriba).
   if(!tipoFilter&&!q&&!ocultarIndirectos){
     // Orden: gastos totales (cierra Directos+Indirectos) → resultado antes → impuestos → resultado después
     const footerRows=[
@@ -2810,8 +2816,8 @@ function renderAnalisis(){
   // Gráficos
   const chartsHtml=`
   <div class="chart-grid">
-    <div class="cc${ST.role==='lideres'?' wide':''}"><div class="cc-t">Fijos · Variables</div><div class="cc-s">Estructura de costos · ${label}</div><div style="height:280px"><canvas id="ch-an7"></canvas></div></div>
-    ${ST.role!=='lideres'?`<div class="cc"><div class="cc-t">Directos vs. Indirectos</div><div class="cc-s">Estructura de costos · ${label}</div><div style="height:280px"><canvas id="ch-an8"></canvas></div></div>`:''}
+    <div class="cc"><div class="cc-t">Fijos · Variables</div><div class="cc-s">Estructura de costos · ${label}</div><div style="height:280px"><canvas id="ch-an7"></canvas></div></div>
+    <div class="cc"><div class="cc-t">Directos vs. Indirectos</div><div class="cc-s">Estructura de costos · ${label}</div><div style="height:280px"><canvas id="ch-an8"></canvas></div></div>
     <div class="cc wide"><div class="cc-t">Ingresos vs. Costos</div><div class="cc-s">${isCons?'Evolución mensual':'Por área · '+label}</div><div style="height:280px"><canvas id="ch-an2"></canvas></div></div>
     <div class="cc wide"><div class="cc-t">Desglose por rubros</div><div class="cc-s">Fijos y variables · ${label}</div><div style="height:280px"><canvas id="ch-an3"></canvas></div></div>
     ${ST.role!=='lideres'?`<div class="cc"><div class="cc-t">Facturación bruta</div><div class="cc-s">Por área · ${label}</div><div style="height:280px"><canvas id="ch-an4"></canvas></div></div>
@@ -4442,7 +4448,12 @@ function eerrFindRow(d,ref){
 function eerrModeloComercial(area,cols,sinHijos){
   const base=cols.length>1?getConsolidadoDetalle():cols[0].d;
   const rows=base.annotated;
-  const ocultarIndirectos=ST.role==='lideres';
+  // A pedido explícito, un líder de área COMERCIAL ya ve también Gastos
+  // Indirectos/Impuestos/Resultado (antes solo veía directos) -- ver el
+  // mismo cambio en buildDetalleTable. Un líder de staff nunca llega acá
+  // (eerrModeloStaff se usa en su lugar para esas áreas), pero se deja la
+  // guarda igual, por las dudas.
+  const ocultarIndirectos=ST.role==='lideres'&&STAFF_AREAS.includes(area);
   const IMP=new Set(['Ingresos brutos','Impuestos Ley 25413','IIGG','IVA No Computable','Imp. Bs. Part. Accionaria','Impuesto a los Sellos','Impuestos Municipales, Tasas','Otros impuestos'].map(normSearch));
   const esImp=r=>IMP.has(normSearch(r._nom));
   const valsDe=ref=>cols.map(c=>{const r=eerrFindRow(c.d,ref);return r?getAreaVal(r,area):0;});
@@ -4910,7 +4921,7 @@ async function imprimirEERRAreas(areas,periodo){
     eerrPdfTablaResumen(doc,y,modelo,ingTot,egrTot);
     eerrPdfFooter(doc,modelo.staff
       ?'Montos en USD. Egresos según la asignación de gastos indirectos por área de staff del Centro de Costos.'
-      :(ST.role==='lideres'?'Montos en USD. Incluye solo gastos directos del área.':'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.'));
+      :'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.');
     doc.addPage();
     const y2=eerrPdfHeader(doc,area,`Desglose por proveedor · ${tipoArea}`,per,logoPng);
     eerrPdfTablaDesglose(doc,y2,lineasDesglose);
@@ -4955,7 +4966,7 @@ async function imprimirEERRResumenAreas(areas,periodo){
     eerrPdfTablaResumen(doc,y,modelo,ingTot,egrTot);
     eerrPdfFooter(doc,modelo.staff
       ?'Montos en USD. Egresos según la asignación de gastos indirectos por área de staff del Centro de Costos.'
-      :(ST.role==='lideres'?'Montos en USD. Incluye solo gastos directos del área.':'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.'));
+      :'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.');
   });
   const blob=doc.output('blob');
   const url=URL.createObjectURL(blob);
@@ -5382,13 +5393,11 @@ function drawCharts(tab){
         const dirArea=AREAS.map(a=>agg2b[a]?.gastos_dir||0);
         const indArea=AREAS.map(a=>agg2b[a]?.gastos_ind||0);
         const short=AREAS.map(a=>a.replace('Banca Corporativa','B. Corp.').replace('Banca Privada','B. Privada'));
-        // Para un líder de área todavía no se muestran indirectos (ver
-        // buildAgg) -- la serie quedaría siempre en 0, así que se saca.
         const datasetsAn2=[
           {label:'Ingresos',data:ingArea,backgroundColor:'rgba(0,63,97,.7)',borderRadius:3},
           {label:'Directos',data:dirArea,backgroundColor:'rgba(171,25,48,.7)',borderRadius:3},
+          {label:'Indirectos',data:indArea,backgroundColor:'rgba(154,142,125,.7)',borderRadius:3},
         ];
-        if(ST.role!=='lideres') datasetsAn2.push({label:'Indirectos',data:indArea,backgroundColor:'rgba(154,142,125,.7)',borderRadius:3});
         rc('ch-an2',new Chart(an2,{type:'bar',
           data:{labels:short,datasets:datasetsAn2},
           options:{responsive:true,maintainAspectRatio:false,
@@ -6577,9 +6586,9 @@ function exportDetalle(){
     const data=[headers];
     const rowMeta=[{type:'header'}]; // track row types for styling
 
-    // Para un líder de área todavía no se exportan los indirectos (ver el
-    // mismo criterio en buildDetalleTable).
-    const ocultarIndirectosExp=ST.role==='lideres';
+    // Mismo criterio que buildDetalleTable: un líder de área comercial ya
+    // exporta también sus indirectos.
+    const ocultarIndirectosExp=ST.role==='lideres'&&STAFF_AREAS.includes(ST.area);
     let sectionVisible=!tipoFilter;
 
     finalRows.forEach(row=>{
