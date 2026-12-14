@@ -5585,6 +5585,11 @@ function drawCharts(tab){
             backgroundColor:STAFF_RUBRO_COLOR[r]||'#9A8E7D',borderRadius:3,stack:'g',
           }))},
           options:{responsive:true,maintainAspectRatio:false,
+            // Sin animación de entrada: dc()/rc() destruye y recrea el chart en
+            // cada redraw (refresh, cambio de mes/Consolidado), y con barras
+            // apiladas altas la animación default (0 → valor final) se ve como
+            // un "titileo" -- a pedido explícito, directo al valor final.
+            animation:false,
             plugins:{legend:{position:'bottom',labels:{font:{family:'DM Sans',size:10},boxWidth:10,padding:10}},
               tooltip:{callbacks:{label:c=>` ${c.dataset.label}: ${$c(c.raw)}`}}},
             scales:{x:{grid:{display:false},stacked:true,ticks:{font:{size:10}}},
@@ -5600,7 +5605,7 @@ function drawCharts(tab){
           borderColor:STAFF_AREA_COLOR[sa],backgroundColor:'transparent',pointBackgroundColor:STAFF_AREA_COLOR[sa],
           pointRadius:4,tension:.3,borderWidth:2,spanGaps:true,
         }))},
-        options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'top'},tooltip:{callbacks:{label:c=>' '+$c(c.raw)}}},
+        options:{responsive:true,maintainAspectRatio:false,animation:false,plugins:{legend:{position:'top'},tooltip:{callbacks:{label:c=>' '+$c(c.raw)}}},
           scales:{x:{grid:{display:false},ticks:{font:{size:11}}},y:{grid:{color:'#E8E6E3'},ticks:{callback:v=>$c(v,true),font:{family:'DM Mono',size:10}}}}}}));
     }
   }
@@ -6940,6 +6945,14 @@ async function loadData(){
         el.addEventListener('click',()=>switchMes(m));
         tabsEl.appendChild(el);
       });
+      // tabsEl.innerHTML='' de arriba también se lleva puesto el botón
+      // "Consolidado" (#cons-btn, que vive en esta misma barra) -- si
+      // ST.consolidado seguía activo antes del refresh, _ensureConsolidadoBtn
+      // lo vuelve a agregar (ya activo); si no, no hace nada (el mes
+      // correcto ya quedó marcado arriba). Sin esto, actualizar datos
+      // estando en Consolidado dejaba la barra mostrando un mes cualquiera
+      // como "activo" sin ningún Consolidado a la vista.
+      _ensureConsolidadoBtn();
     }
 
     const faltantes=SHEETS.filter(s=>!ST.meses.includes(s.mes)).map(s=>s.mes);
