@@ -4241,14 +4241,16 @@ function buildEERRConsolidadoHTML(){
     <td>${a}</td>
     <td style="color:var(--muted);font-size:12px">${tipo}</td>
     <td class="r"><button class="export-btn" style="display:inline-flex" onclick="imprimirEERRClick(this,['${a}'])">Ver PDF</button></td>
+    <td class="r"><button class="export-btn" style="display:inline-flex" onclick="imprimirEERRResumenClick(this,['${a}'])">Ver PDF resumen</button></td>
   </tr>`;
   return`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--border)">
       <span style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em">Período</span>
       <select class="filter-sel" onchange="ST.eerrPeriodo=this.value">${optsMes}</select>
       <button class="export-btn btn-accent" onclick="imprimirEERRClick(this,${JSON.stringify([...comerciales,...staff]).replace(/"/g,"'")})">Ver PDF de todas (una hoja por área)</button>
+      <button class="export-btn" onclick="imprimirEERRResumenClick(this,${JSON.stringify([...comerciales,...staff]).replace(/"/g,"'")})">Ver PDF resumen de todas</button>
       <span id="eerr-print-msg" style="font-size:11px;color:var(--muted)"></span>
     </div>
-    <table><thead><tr><th>Área</th><th>Tipo</th><th class="r">EERR</th></tr></thead><tbody>
+    <table><thead><tr><th>Área</th><th>Tipo</th><th class="r">EERR completo</th><th class="r">EERR resumen</th></tr></thead><tbody>
       ${comerciales.map(a=>fila(a,'Comercial')).join('')}
       ${staff.map(a=>fila(a,'Staff · sin ingresos')).join('')}
     </tbody></table>`;
@@ -4349,6 +4351,47 @@ function eerrModeloComercial(area,cols,sinHijos){
     lineas.push({tipo:'resultado',label:'Resultado neto',vals:valsKey('resDespuesRow'),margen:true,final:true});
   }
   return {lineas,ingresos:ing,dirVals:dir,indVals,resAntesVals,staff:false};
+}
+
+// Versión "resumen" del EERR de un área comercial: mismas 9 líneas que ya
+// se ven en la tabla de Detalle cuando GASTOS DIRECTOS/INDIRECTOS/IMPUESTOS
+// están colapsados (sin desplegar) -- a pedido explícito ("quiero que se
+// vea literalmente lo que está en la foto", una captura de esa tabla
+// colapsada): Facturación Bruta + Ingresos Varios sueltos, pero Gastos
+// Directos/Indirectos/Impuestos como UN solo total cada uno (sin el
+// desglose por concepto que sí trae eerrModeloComercial/el PDF completo).
+// Reusa eerrModeloComercial (sinHijos=true) para no reimplementar el
+// cálculo -- solo arma un "lineas" más corto a partir de sus mismos
+// valores ya calculados.
+function eerrModeloResumenCorto(area,cols){
+  const full=eerrModeloComercial(area,cols,true);
+  const base=cols.length>1?getConsolidadoDetalle():cols[0].d;
+  const valsDe=ref=>cols.map(c=>{const r=eerrFindRow(c.d,ref);return r?getAreaVal(r,area):0;});
+  // A diferencia de eerrModeloComercial (que arma un "Ingresos" genérico y
+  // oculta las cuentas que dan 0 ese mes/área), acá se muestran con su
+  // nombre real de hoja (ej. "FACTURACIÓN BRUTA") y SIEMPRE, aunque den 0
+  // (ej. "Ingresos Varios") -- igual que la tabla de Detalle en vivo (ver
+  // nota ahí: "se muestran siempre, sin necesidad de expandir").
+  const ingLineas=base.annotated
+    .filter(r=>r._tipo==='ing'&&!r._child&&(r._kind==='account'||r._kind==='subaccount'||r._kind==='section'))
+    .map(r=>({tipo:r._kind==='section'?'total':'linea',label:r._nom,vals:valsDe(r),gasto:false}));
+  const impuestosLinea=full.lineas.find(l=>l.tipo==='total'&&/impuestos/i.test(l.label));
+  const resDespuesLinea=full.lineas.find(l=>l.tipo==='resultado'&&l.final);
+  const subtotalDirVals=full.ingresos.map((v,i)=>v-full.dirVals[i]);
+  const lineas=[
+    ...ingLineas,
+    {tipo:'total',label:'GASTOS DIRECTOS',vals:full.dirVals,gasto:true},
+    {tipo:'resultado',label:'RESULTADO SUBTOTAL DIRECTOS',vals:subtotalDirVals},
+  ];
+  if(full.indVals){
+    const gastosTotalesVals=full.dirVals.map((v,i)=>v+full.indVals[i]);
+    lineas.push({tipo:'total',label:'GASTOS INDIRECTOS',vals:full.indVals,gasto:true});
+    lineas.push({tipo:'total',label:'GASTOS TOTALES',vals:gastosTotalesVals,gasto:true});
+    lineas.push({tipo:'resultado',label:'RESULTADO ANTES DE IMPUESTOS',vals:full.resAntesVals});
+    if(impuestosLinea) lineas.push({tipo:'total',label:'IMPUESTOS',vals:impuestosLinea.vals,gasto:true});
+    if(resDespuesLinea) lineas.push({tipo:'resultado',label:'RESULTADO DESPUÉS DE IMPUESTOS',vals:resDespuesLinea.vals,final:true});
+  }
+  return {lineas,ingresos:full.ingresos,dirVals:full.dirVals,indVals:full.indVals,resAntesVals:full.resAntesVals,staff:false};
 }
 
 async function eerrModeloStaff(area,cols){
@@ -4613,7 +4656,7 @@ function eerrPdfTablaResumen(doc,y,modelo,ingTot,egrTot){
     if(l.tipo==='seccion'||l.tipo==='nota'){ body.push([{content:l.label,colSpan:3}]); kinds.push(l.tipo); return; }
     const tot=sum(l.vals);
     body.push([l.label,fmtCel(tot,l.gasto),pctDe(tot)]);
-    kinds.push(l.tipo==='hijo'?'hijo':l.tipo==='muted'?'muted':l.tipo==='total'?'subt':l.tipo==='resultado'?(l.final?'resfinal':'res'):'linea');
+    kinds.push(l.tipo==='hijo'?'hijo':l.tipo==='muted'?'muted':l.tipo==='total'?(l.gasto?'totgasto':'subt'):l.tipo==='resultado'?(l.final?'resfinal':'res'):'linea');
   });
   doc.autoTable({
     startY:y,margin:{left:EERR_PDF_M,right:EERR_PDF_M},
@@ -4630,6 +4673,7 @@ function eerrPdfTablaResumen(doc,y,modelo,ingTot,egrTot){
       if(kind==='hijo'){ if(data.column.index===0) data.cell.styles.cellPadding={top:1.3,bottom:1.3,left:6,right:1}; data.cell.styles.textColor=[107,107,107];data.cell.styles.fontSize=8; }
       if(kind==='muted'){ data.cell.styles.fontStyle='italic';data.cell.styles.textColor=EERR_PDF_MUTED; }
       if(kind==='subt'){ data.cell.styles.fontStyle='bold'; }
+      if(kind==='totgasto'){ data.cell.styles.fontStyle='bold';data.cell.styles.textColor=EERR_PDF_BORDEAUX; }
       if(kind==='res'){ data.cell.styles.fontStyle='bold';data.cell.styles.fillColor=[247,245,243]; }
       if(kind==='resfinal'){ data.cell.styles.fontStyle='bold';data.cell.styles.textColor=EERR_PDF_BORDEAUX; }
     },
@@ -4718,6 +4762,62 @@ async function imprimirEERRAreas(areas,periodo){
   const blob=doc.output('blob');
   const url=URL.createObjectURL(blob);
   w.location.href=url;
+}
+
+// Versión corta de imprimirEERRAreas: una sola hoja por área (sin la hoja
+// de desglose por proveedor), sin los KPIs arriba -- solo las 9 líneas de
+// eerrModeloResumenCorto, igual a la tabla de Detalle colapsada (ver nota
+// ahí). Pensado para áreas de staff (que ya son cortas de por sí) -- se
+// las deja con eerrModeloStaff tal cual, sin recorte extra.
+async function imprimirEERRResumenAreas(areas,periodo){
+  const cols=eerrColumnas(periodo);
+  if(!cols.length) throw new Error('no hay datos cargados para ese período');
+  const titulo=`EERR Resumen ${areas.length>1?'por área':areas[0]} - ${periodo==='__acum__'?'Acumulado':periodo} 2026`;
+  const w=window.open('','_blank');
+  if(w){
+    w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${titulo}</title></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:sans-serif;color:#9A8E7D">Generando PDF…</body></html>`);
+    w.document.close();
+  }
+  const datos=[];
+  for(const a of areas){
+    const modelo=STAFF_AREAS.includes(a)?await eerrModeloStaff(a,cols):eerrModeloResumenCorto(a,cols);
+    datos.push({area:a,modelo});
+  }
+  if(!w) throw new Error('El navegador bloqueó la pestaña nueva -- permití pop-ups para este sitio e intentá de nuevo.');
+  const sum=a=>a.reduce((s,v)=>s+v,0);
+  const per=periodo==='__acum__'?`Acumulado ${ST.meses[0]||''} – ${ST.meses[ST.meses.length-1]||''} 2026`:`${periodo} 2026`;
+  const doc=new jspdf.jsPDF({unit:'mm',format:'a4'});
+  eerrPdfRegistrarFuentes(doc);
+  const logoPng=await eerrLogoPng();
+  datos.forEach(({area,modelo},i)=>{
+    if(i>0) doc.addPage();
+    const tipoArea=modelo.staff?'Área de staff':'Área comercial';
+    const y=eerrPdfHeader(doc,area,`Estado de Resultados · ${tipoArea} · Resumen consolidado`,per,logoPng);
+    const ingTot=modelo.staff?null:sum(modelo.ingresos);
+    const egrTot=modelo.staff?sum(modelo.totalEgresos):null;
+    eerrPdfTablaResumen(doc,y,modelo,ingTot,egrTot);
+    eerrPdfFooter(doc,modelo.staff
+      ?'Montos en USD. Egresos según la asignación de gastos indirectos por área de staff del Centro de Costos.'
+      :(ST.role==='lideres'?'Montos en USD. Incluye solo gastos directos del área.':'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.'));
+  });
+  const blob=doc.output('blob');
+  const url=URL.createObjectURL(blob);
+  w.location.href=url;
+}
+async function imprimirEERRResumenClick(btn,areas){
+  const msg=document.getElementById('eerr-print-msg');
+  const original=btn.innerHTML;
+  btn.disabled=true;btn.innerHTML='Armando…';
+  if(msg){msg.style.color='';msg.textContent=areas.some(a=>STAFF_AREAS.includes(a))?'Puede tardar unos segundos si tiene que leer el mayor contable.':'';}
+  try{
+    await imprimirEERRResumenAreas(areas,ST.eerrPeriodo||'__acum__');
+    if(msg) msg.textContent='';
+  }catch(e){
+    console.error('Imprimir EERR resumen:',e);
+    if(msg){msg.style.color='var(--bordeaux)';msg.textContent='No se pudo armar el EERR: '+(e&&e.message||e);}
+  }finally{
+    btn.disabled=false;btn.innerHTML=original;
+  }
 }
 
 function buildMatrizTable(title,rowNames,tableKey,showDetalle=false){
