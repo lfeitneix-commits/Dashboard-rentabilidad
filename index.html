@@ -1366,6 +1366,12 @@ function notaLiderSeguraUnMes(row,rows,mes){
 // texto fijo antes de deduplicar, si no cada mes cuenta como "distinto".
 function notaLiderSegura(row,rows,isConsolidado,mes){
   if(!isConsolidado) return notaLiderSeguraUnMes(row,rows,mes);
+  // A pedido explícito: en Consolidado, sin nota para cuentas de Gastos
+  // Indirectos (row._tipo==='ind', heredado por sus hijos también) -- la
+  // junta de notas mes a mes (ver más abajo) acumulaba demasiado texto
+  // para esas cuentas en particular. Gastos Directos e Ingresos siguen
+  // mostrando su nota consolidada como antes.
+  if(row._tipo==='ind') return '';
   const vistos=new Map();
   for(const m of ST.meses){
     const md=ST.mesData[m];
