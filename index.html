@@ -3800,13 +3800,24 @@ function renderStaffRubroExpandido(rubroNombre,mesF,colspan,celdas){
   const MAX_FILAS_STAFF_RUBRO=20;
   const visibles=cached.slice(0,MAX_FILAS_STAFF_RUBRO);
   const resto=cached.slice(MAX_FILAS_STAFF_RUBRO);
+  // Nota de reparto manual (ver PROVEEDOR_SPLIT_MANUAL): mismo ✦ ya usado
+  // para "Ver distribución en Matriz de gastos" -- avisa que el % que se
+  // ve acá es una decisión de management, no lo que dice el mayor
+  // contable de cada área (que tiene el 100% cargado en una sola).
+  const splitsRubro=PROVEEDOR_SPLIT_MANUAL[rubroNombre]||{};
+  const notaSplit=p=>{
+    const splits=splitsRubro[p.proveedor];
+    if(!splits) return '';
+    const partes=Object.entries(splits).map(([sa,pct])=>`${Math.round(pct*100)}% ${sa}`).join(' / ');
+    return `<span class="dist-badge" data-tip="Gasto prorrateado manualmente: ${partes} (en el mayor contable está 100% cargado a una sola área)">✦</span>`;
+  };
   const filaProveedor=p=>{
     const cells=STAFF_AREAS.map(sa=>{
       const v=p.areas[sa];
       return `<td class="r">${v?fmtD(v):'—'}</td>`;
     }).join('');
     return `<tr class="row-child">
-      <td class="indent">${escHtml(etiquetaConDetalle(p))}</td>
+      <td class="indent">${escHtml(etiquetaConDetalle(p))}${notaSplit(p)}</td>
       ${cells}
       <td class="r" style="font-weight:600">${fmtD(p.total)}</td>
     </tr>`;
