@@ -3446,10 +3446,10 @@ function buildAnalisisStaffHTML(){
     if(cached===undefined){
       cargarProveedoresStaffRubro(rubroNombre,mesF).then(filas=>{
         ST.staffRubroCache[cacheKey]=filas;
-        if(ST.currentTab==='analisis-staff') rerenderGastosAreaWrap();
+        if(ST.currentTab==='analisis-staff') solicitarRerenderGastosAreaWrap();
       }).catch(()=>{
         ST.staffRubroCache[cacheKey]=[];
-        if(ST.currentTab==='analisis-staff') rerenderGastosAreaWrap();
+        if(ST.currentTab==='analisis-staff') solicitarRerenderGastosAreaWrap();
       });
     }
     const celdas=STAFF_AREAS.map(sa=>{
@@ -3664,6 +3664,25 @@ function rerenderGastosAreaWrap(){
     setTimeout(()=>drawCharts('analisis-staff'),60);
   }
 }
+// "Análisis Staff" (Evolución mensual) mira los 6 rubros × TODOS los
+// meses cargados × las áreas visibles -- a diferencia del resto de la
+// app, que siempre mira UN mesF a la vez, esto puede dejar varias
+// decenas de fetches de mayor contable en vuelo (totalLedgerStaff/
+// cargarProveedoresStaffRubro) al abrir la pestaña. Si cada uno llama a
+// rerenderGastosAreaWrap() por su cuenta apenas resuelve, se encadenan
+// decenas de reconstrucciones completas (tabla + 2 charts) casi
+// simultáneas -- medido en vivo: ~100 re-renders y ~650 parseos del
+// mayor contable en los primeros 8 segundos, UI visiblemente trabada.
+// Se junta todo en una sola re-renderización después de que se
+// calman las resoluciones (debounce), en vez de una por cada una.
+let _rerenderGastosAreaWrapTimer=null;
+function solicitarRerenderGastosAreaWrap(){
+  if(_rerenderGastosAreaWrapTimer) clearTimeout(_rerenderGastosAreaWrapTimer);
+  _rerenderGastosAreaWrapTimer=setTimeout(()=>{
+    _rerenderGastosAreaWrapTimer=null;
+    rerenderGastosAreaWrap();
+  },200);
+}
 // El código contable de cada cuenta (ver mayorContableChatIA/
 // ST.staffCodigoPorCuenta) termina siempre en el mismo sufijo de 2
 // dígitos para una misma área, sea cual sea la familia de cuenta --
@@ -3723,12 +3742,23 @@ async function cargarProveedoresStaff(childName,mesF,keyFn,areaEsperada){
   // fecha como "proveedor").
   const conDetalle=keyFn===proveedorCanonicoChatIA;
   const meses=mesF==='__consolidado__'?ST.meses:[mesF];
+  // Los caches guardan la PROMISE, no el valor ya resuelto -- se asignan
+  // de forma síncrona, antes de cualquier await, así que una llamada
+  // concurrente para el mismo mes (otra cuenta/rubro pidiendo el mismo
+  // mesF casi al mismo tiempo) encuentra el cache YA ocupado y espera esa
+  // misma promise en vez de disparar su propio fetch+parseo del mayor
+  // contable en paralelo. Sin esto (awaiteando antes de cachear), Análisis
+  // Staff -- que mira los 6 rubros × TODOS los meses a la vez, algo que
+  // ningún otro lugar de la app hacía -- disparaba docenas de parseos
+  // redundantes del mismo mes en simultáneo (medido en vivo: ~650 en los
+  // primeros 8 segundos).
   const porMes=await Promise.all(meses.map(async m=>{
-    if(!(m in ST.staffMepCache)) ST.staffMepCache[m]=await mepDeChatIA(m);
-    const mep=ST.staffMepCache[m];
+    if(!(m in ST.staffMepCache)) ST.staffMepCache[m]=mepDeChatIA(m);
+    const mep=await ST.staffMepCache[m];
     if(mep==null) return null;
-    if(!ST.staffLedgerCache[m]) ST.staffLedgerCache[m]=await mayorContableChatIA(m,mep);
-    return buscarCuentaTruncada(ST.staffLedgerCache[m],childName,m,areaEsperada);
+    if(!ST.staffLedgerCache[m]) ST.staffLedgerCache[m]=mayorContableChatIA(m,mep);
+    const ledger=await ST.staffLedgerCache[m];
+    return buscarCuentaTruncada(ledger,childName,m,areaEsperada);
   }));
   const porProveedor={};
   const detallesPorProveedor={};
@@ -3773,11 +3803,11 @@ function totalLedgerStaff(childName,mesF,areaEsperada){
     cargarProveedoresStaff(childName,mesF,null,areaEsperada).then(filas=>{
       ST.staffHardwareFallbackCache[key]=filas.reduce((s,f)=>s+f.total,0);
       ST.staffHardwareFallbackPending.delete(key);
-      rerenderGastosAreaWrap();
+      solicitarRerenderGastosAreaWrap();
     }).catch(()=>{
       ST.staffHardwareFallbackCache[key]=0;
       ST.staffHardwareFallbackPending.delete(key);
-      rerenderGastosAreaWrap();
+      solicitarRerenderGastosAreaWrap();
     });
   }
   return undefined;
@@ -3874,10 +3904,10 @@ function renderStaffRubroExpandido(rubroNombre,mesF,colspan,celdas){
   if(cached===undefined){
     cargarProveedoresStaffRubro(rubroNombre,mesF).then(filas=>{
       ST.staffRubroCache[cacheKey]=filas;
-      if(ST.staffExpanded.has(rubroNombre)) rerenderGastosAreaWrap();
+      if(ST.staffExpanded.has(rubroNombre)) solicitarRerenderGastosAreaWrap();
     }).catch(()=>{
       ST.staffRubroCache[cacheKey]=[];
-      if(ST.staffExpanded.has(rubroNombre)) rerenderGastosAreaWrap();
+      if(ST.staffExpanded.has(rubroNombre)) solicitarRerenderGastosAreaWrap();
     });
     return `<tr class="row-child"><td class="indent" colspan="${colspan}" style="color:var(--muted)">Cargando…</td></tr>`;
   }
