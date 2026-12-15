@@ -4967,6 +4967,22 @@ async function imprimirEERRResumenAreas(areas,periodo){
     eerrPdfFooter(doc,modelo.staff
       ?'Montos en USD. Egresos según la asignación de gastos indirectos por área de staff del Centro de Costos.'
       :'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.');
+    // Banca Privada es la única área con Capital N (línea de negocio
+    // aparte, ver getCapNAgg) -- a pedido explícito, se agrega una hoja
+    // propia con su resumen justo después de la de Banca Privada.
+    if(area==='Banca Privada'){
+      const mesCapN=periodo==='__acum__'?'__consolidado__':periodo;
+      const capn=getCapNAgg(mesCapN);
+      doc.addPage();
+      const yCapN=eerrPdfHeader(doc,'Capital N','Estado de Resultados · Resumen consolidado',per,logoPng);
+      const modeloCapN={lineas:[
+        {tipo:'linea',label:'Facturación',vals:[capn.ingresos],gasto:false},
+        {tipo:'total',label:'GASTOS',vals:[capn.egresos],gasto:true},
+        {tipo:'resultado',label:'RESULTADO NETO',vals:[capn.resultado],final:true},
+      ],staff:false};
+      eerrPdfTablaResumen(doc,yCapN,modeloCapN,capn.ingresos,null);
+      eerrPdfFooter(doc,'Montos en USD. Capital N -- línea de negocio aparte de Banca Privada.');
+    }
   });
   const blob=doc.output('blob');
   const url=URL.createObjectURL(blob);
