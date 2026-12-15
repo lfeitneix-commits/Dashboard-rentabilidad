@@ -4964,25 +4964,29 @@ async function imprimirEERRResumenAreas(areas,periodo){
     const ingTot=modelo.staff?null:sum(modelo.ingresos);
     const egrTot=modelo.staff?sum(modelo.totalEgresos):null;
     eerrPdfTablaResumen(doc,y,modelo,ingTot,egrTot);
-    eerrPdfFooter(doc,modelo.staff
-      ?'Montos en USD. Egresos según la asignación de gastos indirectos por área de staff del Centro de Costos.'
-      :'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.');
     // Banca Privada es la única área con Capital N (línea de negocio
-    // aparte, ver getCapNAgg) -- a pedido explícito, se agrega una hoja
-    // propia con su resumen justo después de la de Banca Privada.
+    // aparte, ver getCapNAgg) -- a pedido explícito, va en la MISMA hoja
+    // que Banca Privada, debajo de su tabla (no en una hoja aparte).
+    let pie=modelo.staff
+      ?'Montos en USD. Egresos según la asignación de gastos indirectos por área de staff del Centro de Costos.'
+      :'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.';
     if(area==='Banca Privada'){
       const mesCapN=periodo==='__acum__'?'__consolidado__':periodo;
       const capn=getCapNAgg(mesCapN);
-      doc.addPage();
-      const yCapN=eerrPdfHeader(doc,'Capital N','Estado de Resultados · Resumen consolidado',per,logoPng);
+      const yCapN=doc.lastAutoTable.finalY+10;
+      doc.setFont('DMSans','bold');doc.setFontSize(9);doc.setTextColor(...EERR_PDF_BORDEAUX);
+      doc.text('Capital N',EERR_PDF_M,yCapN);
+      doc.setDrawColor(217,211,203);doc.setLineWidth(0.3);
+      doc.line(EERR_PDF_M,yCapN+2,EERR_PDF_W-EERR_PDF_M,yCapN+2);
       const modeloCapN={lineas:[
         {tipo:'linea',label:'Facturación',vals:[capn.ingresos],gasto:false},
         {tipo:'total',label:'GASTOS',vals:[capn.egresos],gasto:true},
         {tipo:'resultado',label:'RESULTADO NETO',vals:[capn.resultado],final:true},
       ],staff:false};
-      eerrPdfTablaResumen(doc,yCapN,modeloCapN,capn.ingresos,null);
-      eerrPdfFooter(doc,'Montos en USD. Capital N -- línea de negocio aparte de Banca Privada.');
+      eerrPdfTablaResumen(doc,yCapN+6,modeloCapN,capn.ingresos,null);
+      pie+=' Capital N es una línea de negocio aparte de Banca Privada.';
     }
+    eerrPdfFooter(doc,pie);
   });
   const blob=doc.output('blob');
   const url=URL.createObjectURL(blob);
