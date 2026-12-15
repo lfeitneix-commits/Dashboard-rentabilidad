@@ -5010,8 +5010,16 @@ async function imprimirEERRResumenClick(btn,areas){
 
 function buildMatrizTable(title,rowNames,tableKey,showDetalle=false){
   const data=ST.matrizData;
-  const cols=ST.matrizCols||MATRIZ_COLS;
-  const colsHdr=[...cols,'TOTAL'];
+  // Un líder de área COMERCIAL ve solo su propia columna (no las de las
+  // otras 3 áreas, ni el TOTAL -- con una sola columna visible, el total
+  // sería igual a esa columna y no aporta nada, pero mostrarlo igual
+  // podría leerse como "esto es todo lo que hay" de forma confusa). Un
+  // líder de staff no tiene esta pestaña habilitada (no está en su lista
+  // de tabs permitidos), así que no hace falta distinguirlo acá.
+  const esLiderComercial=ST.role==='lideres'&&!STAFF_AREAS.includes(ST.area);
+  const miColumna=ST.area==='FAs'?'FAs + Mza':ST.area;
+  const cols=esLiderComercial?[miColumna]:(ST.matrizCols||MATRIZ_COLS);
+  const colsHdr=esLiderComercial?cols:[...cols,'TOTAL'];
   function findRow(name){
     if(!data)return null;
     return data.find(r=>{
@@ -5038,7 +5046,7 @@ function buildMatrizTable(title,rowNames,tableKey,showDetalle=false){
         const cls=v===0?'ze':v>=25?'hi':'lo';
         return`<td class="pct-cell ${cls}">${v?v.toFixed(0)+'%':'—'}</td>`;
       }).join('')}
-      <td class="pct-cell total-col">${totDisplay?totDisplay.toFixed(0)+'%':'—'}</td>
+      ${esLiderComercial?'':`<td class="pct-cell total-col">${totDisplay?totDisplay.toFixed(0)+'%':'—'}</td>`}
       ${showDetalle?`<td style="font-size:11px;color:var(--muted)">${row&&row['Detalle']?row['Detalle']:''}</td>`:''}
     </tr>`;
   }
@@ -5056,7 +5064,7 @@ function buildMatrizTable(title,rowNames,tableKey,showDetalle=false){
         const cls=v===0?'ze':v>=25?'hi':'lo';
         return`<td class="pct-cell ${cls}">${v?v.toFixed(0)+'%':'—'}</td>`;
       }).join('')}
-      <td class="pct-cell total-col">${totDisplay?totDisplay.toFixed(0)+'%':'—'}</td>
+      ${esLiderComercial?'':`<td class="pct-cell total-col">${totDisplay?totDisplay.toFixed(0)+'%':'—'}</td>`}
       ${showDetalle?`<td style="font-size:11px;color:var(--muted)">${row&&row['Detalle']?row['Detalle']:''}</td>`:''}
     </tr>`;
   }
@@ -8308,7 +8316,7 @@ function iniciarSesionDash(cfg,email){
       switchTab('gastos-area');
     } else {
       AREAS.length=0;AREAS.push(cfg.area);
-      let permitidas=cfg.area==='Banca Privada'?['por-mes','detalle','analisis','capn','analisis_capn','reportes']:['por-mes','detalle','analisis','reportes'];
+      let permitidas=cfg.area==='Banca Privada'?['por-mes','detalle','analisis','capn','analisis_capn','matriz','reportes']:['por-mes','detalle','analisis','matriz','reportes'];
       if(cfg.area==='Mesa') permitidas=[...permitidas,'quant'];
       aplicarRestriccionesDeRol(permitidas);
     }
