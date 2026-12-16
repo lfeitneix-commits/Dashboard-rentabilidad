@@ -446,27 +446,14 @@ const PROVEEDOR_LEDGER_MANUAL={
 };
 // "Provision Gastos Semestral 2026" (Junio) y su reversión (Julio) son un
 // asiento contable de cierre semestral, no un proveedor/gasto real -- a
-// pedido explícito, se sacan de las áreas de staff: ni como línea del
-// desglose por proveedor (ver uso en cargarProveedoresStaff) ni, para
-// "Serv. Contratados Back"/"Serv. Contratados IT" (las únicas cuentas de
-// staff donde cayó), del total de Junio/Julio (ver STAFF_AJUSTE_PROVISION_
-// SEMESTRAL más abajo, para la fila que viene de la hoja anotada, no del
-// mayor contable).
+// pedido explícito, se saca de las áreas de staff: no debe aparecer como
+// línea del desglose por proveedor (ver uso en cargarProveedoresStaff).
+// Para "Serv. Contratados Back"/"Serv. Contratados IT" (las únicas
+// cuentas de staff donde cayó) esto ya alcanza para que el total
+// cierre, porque ese rubro usa totalStaffRubroDesglose (ver más abajo)
+// -- el total sale de sumar el mismo desglose que ya la excluye, no de
+// la fila de la hoja (que si la tiene adentro, sin discriminar).
 const CONCEPTO_PROVISION_SEMESTRAL_RE=/provisi[oó]n[\s\S]*semestral|reversi[oó]n[\s\S]*provisi[oó]n/i;
-// Clave: cuenta hija + mes -- monto en USD exacto de esa línea del mayor
-// contable (visto en vivo: Junio=provisión cargada, Julio=su reversión,
-// signo negativo). Solo estas dos cuentas de staff la tienen; en
-// Consolidado no se resta nada (a lo largo del año se cancelan entre sí).
-const STAFF_AJUSTE_PROVISION_SEMESTRAL={
-  'Serv. Contratados Back|Junio':1538.582183186951,
-  'Serv. Contratados Back|Julio':-1483.558752556103,
-  'Serv. Contratados IT|Junio':7614.635228574545,
-  'Serv. Contratados IT|Julio':-7342.317403854373,
-};
-function ajusteProvisionSemestral(childName,mesF){
-  if(mesF==='__consolidado__') return 0;
-  return STAFF_AJUSTE_PROVISION_SEMESTRAL[childName+'|'+mesF]||0;
-}
 // PROVEEDOR_SPLIT_MANUAL (repartos manuales de proveedor entre áreas de
 // staff, ej. "ESTUDIO GALLO S") vive aparte, en reparto_manual.js -- ver
 // ese archivo para el porqué y el formato. Se carga como <script src> en
@@ -3348,6 +3335,41 @@ const STAFF_RUBRO_LABEL={
 // total de la fila. Por eso fuerza el mismo fallback a mayor contable que
 // ya usan los rubros sin fila propia (ver PARENTS_SIN_DESPLEGABLE).
 const STAFF_RUBRO_FORZAR_LEDGER=new Set(['Página Web y Publicidad']);
+// Rubros con reparto manual de proveedor (ver PROVEEDOR_SPLIT_MANUAL,
+// ej. "ESTUDIO GALLO S": 100% cargado en IT en el mayor contable, pero
+// repartido 50% Back Office/40% Administración/10% IT a pedido de
+// management) -- para estos, ni la fila de la hoja (monto crudo, sin
+// repartir) ni el mayor contable plano (mismo problema) sirven como
+// total: hay que sumar el MISMO desglose ya repartido que se ve al
+// desplegar la fila (cargarProveedoresStaffRubro), o el total de Back
+// Office/IT/Administración no cierra con lo que ese desglose muestra.
+const STAFF_RUBRO_FORZAR_DESGLOSE=new Set(Object.keys(PROVEEDOR_SPLIT_MANUAL));
+// Mismo patrón de cache+pending que totalLedgerStaff (ST.staffHardwareFallbackCache):
+// cargarProveedoresStaffRubro trae y reparte las 6 áreas de staff juntas
+// (mucho más trabajo que un solo totalLedgerStaff), así que vale la pena
+// cachear por rubro+mes una sola vez y leer cada área desde ahí.
+function totalStaffRubroDesglose(rubroNombre,area,mesF){
+  const key=rubroNombre+'||'+mesF;
+  const cached=ST.staffDesgloseFallbackCache[key];
+  if(cached){
+    return cached[area]||0;
+  }
+  if(!ST.staffDesgloseFallbackPending.has(key)){
+    ST.staffDesgloseFallbackPending.add(key);
+    cargarProveedoresStaffRubro(rubroNombre,mesF).then(filas=>{
+      const porArea={};
+      STAFF_AREAS_TODAS.forEach(sa=>{porArea[sa]=filas.reduce((s,f)=>s+(f.areas[sa]||0),0);});
+      ST.staffDesgloseFallbackCache[key]=porArea;
+      ST.staffDesgloseFallbackPending.delete(key);
+      solicitarRerenderGastosAreaWrap();
+    }).catch(()=>{
+      ST.staffDesgloseFallbackCache[key]=Object.fromEntries(STAFF_AREAS_TODAS.map(sa=>[sa,0]));
+      ST.staffDesgloseFallbackPending.delete(key);
+      solicitarRerenderGastosAreaWrap();
+    });
+  }
+  return undefined;
+}
 // "Sueldos y CS" no se despliega en esta tabla -- a diferencia de los
 // demás rubros, su desglose "por proveedor" en el mayor contable son
 // nombres de empleados (sueldos individuales), no proveedores reales --
@@ -3407,9 +3429,14 @@ function buildGastosAreaTableHTML(){
     const celdas=STAFF_AREAS.map((sa,i)=>{
       const childName=mapa[sa];
       if(!childName) return {v:null};
+      if(STAFF_RUBRO_FORZAR_DESGLOSE.has(rubroNombre)){
+        const v=totalStaffRubroDesglose(rubroNombre,sa,mesF);
+        totalesPorStaff[i]+=(v||0);
+        return {v};
+      }
       const childRow=STAFF_RUBRO_FORZAR_LEDGER.has(rubroNombre)?null:findRow(d.annotated,childName);
       if(childRow){
-        const v=rowTotal(childRow)-ajusteProvisionSemestral(childName,mesF);
+        const v=rowTotal(childRow);
         totalesPorStaff[i]+=v;
         return {v};
       }
@@ -3452,8 +3479,9 @@ function buildGastosAreaTableHTML(){
 function celdaStaffRubroArea(rubroNombre,area,mesF,d){
   const childName=(STAFF_SUFIJO_HIJO[rubroNombre]||{})[area];
   if(!childName) return null;
+  if(STAFF_RUBRO_FORZAR_DESGLOSE.has(rubroNombre)) return totalStaffRubroDesglose(rubroNombre,area,mesF);
   const childRow=STAFF_RUBRO_FORZAR_LEDGER.has(rubroNombre)?null:d.annotated.find(r=>r._nom&&r._nom.trim()===childName);
-  if(childRow) return AREAS.reduce((s,a)=>s+getAreaVal(childRow,a),0)-ajusteProvisionSemestral(childName,mesF);
+  if(childRow) return AREAS.reduce((s,a)=>s+getAreaVal(childRow,a),0);
   return totalLedgerStaff(childName,mesF,area);
 }
 // Gasto total de UN área de staff en UN mes puntual (nunca consolidado --
@@ -4613,8 +4641,12 @@ async function eerrModeloStaff(area,cols){
     const child=STAFF_SUFIJO_HIJO[rubro][area];
     if(!child) continue;
     const vals=await Promise.all(cols.map(async c=>{
+      if(STAFF_RUBRO_FORZAR_DESGLOSE.has(rubro)){
+        const filasRubro=await cargarProveedoresStaffRubro(rubro,c.mes);
+        return filasRubro.reduce((s,f)=>s+(f.areas[area]||0),0);
+      }
       const r=STAFF_RUBRO_FORZAR_LEDGER.has(rubro)?null:c.d.annotated.find(x=>x._nom&&x._nom.trim()===child);
-      if(r) return rowTotal(r)-ajusteProvisionSemestral(child,c.mes);
+      if(r) return rowTotal(r);
       const filas=await cargarProveedoresStaff(child,c.mes,null,area);
       return filas.reduce((s,f)=>s+f.total,0);
     }));
@@ -5703,7 +5735,7 @@ function drawCharts(tab){
 }
 
 // ── STATE & NAV ──────────────────────────────────────────────────
-const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffCodigoPorCuenta:{},staffExpanded:new Set(),staffRubroCache:{},staffHardwareFallbackCache:{},staffHardwareFallbackPending:new Set(),expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
+const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffCodigoPorCuenta:{},staffExpanded:new Set(),staffRubroCache:{},staffHardwareFallbackCache:{},staffHardwareFallbackPending:new Set(),staffDesgloseFallbackCache:{},staffDesgloseFallbackPending:new Set(),expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
 
 // Oculta del menú lateral las pestañas que no estén en `permitidas`.
 // El rol 'full' nunca llama a esto (ve todo, sin filtrar).
