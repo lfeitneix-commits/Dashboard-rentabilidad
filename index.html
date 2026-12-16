@@ -444,6 +444,29 @@ const PROVEEDOR_LEDGER_MANUAL={
   'Pagina Web/Publicidad|Septiembre|915000':'Greco Ferrandez',
   'Pagina Web/Publicidad|Octubre|930000':'Greco Ferrandez',
 };
+// "Provision Gastos Semestral 2026" (Junio) y su reversión (Julio) son un
+// asiento contable de cierre semestral, no un proveedor/gasto real -- a
+// pedido explícito, se sacan de las áreas de staff: ni como línea del
+// desglose por proveedor (ver uso en cargarProveedoresStaff) ni, para
+// "Serv. Contratados Back"/"Serv. Contratados IT" (las únicas cuentas de
+// staff donde cayó), del total de Junio/Julio (ver STAFF_AJUSTE_PROVISION_
+// SEMESTRAL más abajo, para la fila que viene de la hoja anotada, no del
+// mayor contable).
+const CONCEPTO_PROVISION_SEMESTRAL_RE=/provisi[oó]n[\s\S]*semestral|reversi[oó]n[\s\S]*provisi[oó]n/i;
+// Clave: cuenta hija + mes -- monto en USD exacto de esa línea del mayor
+// contable (visto en vivo: Junio=provisión cargada, Julio=su reversión,
+// signo negativo). Solo estas dos cuentas de staff la tienen; en
+// Consolidado no se resta nada (a lo largo del año se cancelan entre sí).
+const STAFF_AJUSTE_PROVISION_SEMESTRAL={
+  'Serv. Contratados Back|Junio':1538.582183186951,
+  'Serv. Contratados Back|Julio':-1483.558752556103,
+  'Serv. Contratados IT|Junio':7614.635228574545,
+  'Serv. Contratados IT|Julio':-7342.317403854373,
+};
+function ajusteProvisionSemestral(childName,mesF){
+  if(mesF==='__consolidado__') return 0;
+  return STAFF_AJUSTE_PROVISION_SEMESTRAL[childName+'|'+mesF]||0;
+}
 // PROVEEDOR_SPLIT_MANUAL (repartos manuales de proveedor entre áreas de
 // staff, ej. "ESTUDIO GALLO S") vive aparte, en reparto_manual.js -- ver
 // ese archivo para el porqué y el formato. Se carga como <script src> en
@@ -3386,7 +3409,7 @@ function buildGastosAreaTableHTML(){
       if(!childName) return {v:null};
       const childRow=STAFF_RUBRO_FORZAR_LEDGER.has(rubroNombre)?null:findRow(d.annotated,childName);
       if(childRow){
-        const v=rowTotal(childRow);
+        const v=rowTotal(childRow)-ajusteProvisionSemestral(childName,mesF);
         totalesPorStaff[i]+=v;
         return {v};
       }
@@ -3430,7 +3453,7 @@ function celdaStaffRubroArea(rubroNombre,area,mesF,d){
   const childName=(STAFF_SUFIJO_HIJO[rubroNombre]||{})[area];
   if(!childName) return null;
   const childRow=STAFF_RUBRO_FORZAR_LEDGER.has(rubroNombre)?null:d.annotated.find(r=>r._nom&&r._nom.trim()===childName);
-  if(childRow) return AREAS.reduce((s,a)=>s+getAreaVal(childRow,a),0);
+  if(childRow) return AREAS.reduce((s,a)=>s+getAreaVal(childRow,a),0)-ajusteProvisionSemestral(childName,mesF);
   return totalLedgerStaff(childName,mesF,area);
 }
 // Gasto total de UN área de staff en UN mes puntual (nunca consolidado --
@@ -3795,9 +3818,11 @@ async function cargarProveedoresStaff(childName,mesF,keyFn,areaEsperada){
     const ledger=await ST.staffLedgerCache[m];
     return buscarCuentaTruncada(ledger,childName,m,areaEsperada);
   }));
+  const esAreaStaff=areaEsperada&&STAFF_AREAS_TODAS.includes(areaEsperada);
   const porProveedor={};
   const detallesPorProveedor={};
   porMes.forEach(movs=>(movs||[]).forEach(mv=>{
+    if(esAreaStaff&&CONCEPTO_PROVISION_SEMESTRAL_RE.test(mv.concepto||''))return;
     const prov=mv.nombreManual||keyFn(mv.concepto);
     porProveedor[prov]=(porProveedor[prov]||0)+mv.montoUSD;
     if(conDetalle){
@@ -4589,7 +4614,7 @@ async function eerrModeloStaff(area,cols){
     if(!child) continue;
     const vals=await Promise.all(cols.map(async c=>{
       const r=STAFF_RUBRO_FORZAR_LEDGER.has(rubro)?null:c.d.annotated.find(x=>x._nom&&x._nom.trim()===child);
-      if(r) return rowTotal(r);
+      if(r) return rowTotal(r)-ajusteProvisionSemestral(child,c.mes);
       const filas=await cargarProveedoresStaff(child,c.mes,null,area);
       return filas.reduce((s,f)=>s+f.total,0);
     }));
