@@ -4658,6 +4658,78 @@ async function eerrModeloStaff(area,cols){
   return {lineas,totalEgresos:total,staff:true};
 }
 
+// "Apertura breve" para el reporte del offsite (imprimirEERROffsiteAreas):
+// a diferencia de eerrModeloResumenCorto/eerrModeloStaff (que colapsan o
+// genericalizan todo), acá los GASTOS DIRECTOS de un área comercial se
+// abren por cuenta PROPIA de esa área (ej. "Suscripciones Mesa", no el
+// genérico "Suscripciones Directas" de eerrModeloComercial) con una línea
+// de descripción (glosario "Aclaración de Cuentas"); los GASTOS
+// INDIRECTOS quedan agregados por rubro, sin desglose ni descripción
+// (a pedido explícito: "no quiero que tenga TODO"). Para un área de
+// staff, lo que ya muestra eerrModeloStaff ES su propio gasto granular
+// (un rubro = una cuenta propia de esa área) -- solo hace falta
+// renombrar la etiqueta genérica (STAFF_RUBRO_LABEL) al nombre real de
+// cuenta y sumarle la descripción.
+async function eerrModeloAperturaBreve(area,cols){
+  if(STAFF_AREAS.includes(area)){
+    const full=await eerrModeloStaff(area,cols);
+    const lineas=full.lineas.map(l=>{
+      if(l.tipo!=='linea') return l;
+      const rubro=Object.keys(STAFF_SUFIJO_HIJO).find(r=>STAFF_RUBRO_LABEL[r]===l.label);
+      const childName=rubro?STAFF_SUFIJO_HIJO[rubro][area]:null;
+      if(!childName) return l;
+      return {...l,label:childName,detalle:ST.aclaracionCuentas.get(childName)||null};
+    });
+    return {...full,lineas};
+  }
+  const full=eerrModeloComercial(area,cols,true);
+  const base=cols.length>1?getConsolidadoDetalle():cols[0].d;
+  const rows=base.annotated;
+  const valsDe=ref=>cols.map(c=>{const r=eerrFindRow(c.d,ref);return r?getAreaVal(r,area):0;});
+  const noCero=v=>v.some(x=>Math.abs(x)>=0.5);
+  const esCuenta=r=>r._kind==='account'||r._kind==='subaccount';
+  const sufijo=AREA_SUFIJO_HIJO[area];
+  const dirLineas=[];
+  rows.filter(r=>esCuenta(r)&&r._tipo==='dir'&&!r._child).forEach(parentRow=>{
+    if(area!=='Mesa'&&CUENTAS_OCULTAS_NO_MESA.includes(parentRow._nom.trim())) return;
+    const hijoProprio=sufijo&&rows.find(h=>h._child&&h._parentId===parentRow._parentId&&h._nom.trim().endsWith(' '+sufijo));
+    const candidatos=[hijoProprio||parentRow];
+    // FAs+Mza: dos cuentas propias separadas (ver MZA_SPLIT_PARENTS en
+    // eerrRubrosDirectosDe, mismo criterio).
+    if(area==='FAs'&&hijoProprio&&MZA_SPLIT_PARENTS.has(parentRow._nom)){
+      const mzaRow=rows.find(h=>h._child&&h._parentId===parentRow._parentId&&h._nom.trim().endsWith(' Mza'));
+      if(mzaRow) candidatos.push(mzaRow);
+    }
+    candidatos.forEach(r=>{
+      const v=valsDe(r);
+      if(!noCero(v)) return;
+      const nombre=r._nom.trim();
+      dirLineas.push({tipo:'linea',label:nombre,vals:v,gasto:true,detalle:ST.aclaracionCuentas.get(nombre)||null});
+    });
+  });
+  const iniDir=full.lineas.findIndex(l=>l.tipo==='seccion'&&l.label==='Gastos directos');
+  const finDir=full.lineas.findIndex((l,i)=>i>iniDir&&l.tipo==='total'&&/total gastos directos/i.test(l.label));
+  const lineas=[...full.lineas.slice(0,iniDir+1),...dirLineas,...full.lineas.slice(finDir)];
+  return {...full,lineas};
+}
+
+// Recorta un modelo (resumen o apertura) a SOLO su bloque de gastos --
+// usado para la "apertura breve" del offsite, que va DESPUÉS del EERR
+// completo de siempre en el mismo reporte: repetir Ingresos/Impuestos/
+// Resultado ahí sería mostrar dos veces lo mismo (ya está arriba, en el
+// EERR Consolidado de toda la vida). Para un área de staff alcanza con
+// arrancar en "Egresos" (no tiene Ingresos propios); para una comercial,
+// el corte va de "Gastos directos" a "Total gastos indirectos" inclusive.
+function soloGastosDe(modelo){
+  if(modelo.staff){
+    const ini=modelo.lineas.findIndex(l=>l.tipo==='seccion'&&l.label==='Egresos');
+    return {...modelo,lineas:ini>=0?modelo.lineas.slice(ini):modelo.lineas};
+  }
+  const ini=modelo.lineas.findIndex(l=>l.tipo==='seccion'&&l.label==='Gastos directos');
+  const fin=modelo.lineas.findIndex((l,i)=>i>ini&&l.tipo==='total'&&/total gastos indirectos/i.test(l.label));
+  return {...modelo,lineas:ini>=0?modelo.lineas.slice(ini,fin>=0?fin+1:undefined):modelo.lineas};
+}
+
 // "resumen": fuerza una sola columna de Total (como si fuera un solo
 // mes), aunque el período tenga varios meses cargados -- a pedido
 // explícito ("necesito que sea un reporte consolidado", sin la apertura
@@ -4900,6 +4972,13 @@ function eerrPdfTablaResumen(doc,y,modelo,ingTot,egrTot){
     const tot=sum(l.vals);
     body.push([l.label,fmtCel(tot,l.gasto),pctDe(tot)]);
     kinds.push(l.tipo==='hijo'?'hijo':l.tipo==='muted'?'muted':l.tipo==='total'?(l.gasto?'totgasto':'subt'):l.tipo==='resultado'?(l.final?'resfinal':'res'):'linea');
+    // Descripción breve de la cuenta (ej. para el reporte del offsite) --
+    // una fila aparte, chica e indentada, debajo de la cuenta -- en blanco
+    // cuando no hay nada cargado en el glosario (a pedido explícito, en
+    // vez de un "—" o leyenda genérica). Nunca la pone ningún llamador
+    // existente (eerrModeloResumenCorto/eerrModeloStaff/eerrModeloComercial
+    // no setean l.detalle), así que esto no cambia ningún PDF ya emitido.
+    if(l.detalle){ body.push([{content:l.detalle,colSpan:3}]); kinds.push('detalle'); }
   });
   doc.autoTable({
     startY:y,margin:{left:EERR_PDF_M,right:EERR_PDF_M},
@@ -4913,6 +4992,7 @@ function eerrPdfTablaResumen(doc,y,modelo,ingTot,egrTot){
       const kind=kinds[data.row.index];
       if(kind==='seccion'){ data.cell.styles.textColor=EERR_PDF_BORDEAUX;data.cell.styles.fontStyle='bold';data.cell.styles.fontSize=7;data.cell.styles.cellPadding={top:3.5,bottom:1,left:1,right:1}; }
       if(kind==='nota'){ data.cell.styles.fontStyle='italic';data.cell.styles.textColor=EERR_PDF_MUTED; }
+      if(kind==='detalle'){ data.cell.styles.fontStyle='italic';data.cell.styles.textColor=EERR_PDF_MUTED;data.cell.styles.fontSize=7;data.cell.styles.cellPadding={top:0,bottom:2.5,left:6,right:1}; }
       if(kind==='hijo'){ if(data.column.index===0) data.cell.styles.cellPadding={top:1.3,bottom:1.3,left:6,right:1}; data.cell.styles.textColor=[107,107,107];data.cell.styles.fontSize=8; }
       if(kind==='muted'){ data.cell.styles.fontStyle='italic';data.cell.styles.textColor=EERR_PDF_MUTED; }
       if(kind==='subt'){ data.cell.styles.fontStyle='bold'; }
@@ -5072,6 +5152,81 @@ async function imprimirEERRResumenAreas(areas,periodo){
   const url=URL.createObjectURL(blob);
   w.location.href=url;
 }
+
+// Reporte para el offsite: el mismo EERR Consolidado de siempre (hoja 1,
+// idéntica a imprimirEERRResumenAreas -- mismo modelo, mismo Capital N
+// para Banca Privada) y a continuación, en una hoja aparte, un pequeño
+// desglose de gastos (eerrModeloAperturaBreve, recortado a solo Gastos
+// Directos/Indirectos con soloGastosDe -- Ingresos/Impuestos/Resultado
+// no se repiten, ya están arriba). Función aparte a propósito: no toca
+// imprimirEERRResumenAreas, que sigue siendo la de los PDFs mensuales
+// de siempre.
+async function imprimirEERROffsiteAreas(areas,periodo){
+  const cols=eerrColumnas(periodo);
+  if(!cols.length) throw new Error('no hay datos cargados para ese período');
+  const titulo=`EERR Offsite ${areas.length>1?'por área':areas[0]} - ${periodo==='__acum__'?'Acumulado':periodo} 2026`;
+  const w=window.open('','_blank');
+  if(w){
+    w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${titulo}</title></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:sans-serif;color:#9A8E7D">Generando PDF…</body></html>`);
+    w.document.close();
+  }
+  const datos=[];
+  for(const a of areas){
+    const modeloResumen=STAFF_AREAS.includes(a)?await eerrModeloStaff(a,cols):eerrModeloResumenCorto(a,cols);
+    const modeloApertura=await eerrModeloAperturaBreve(a,cols);
+    datos.push({area:a,modeloResumen,modeloApertura});
+  }
+  if(!w) throw new Error('El navegador bloqueó la pestaña nueva -- permití pop-ups para este sitio e intentá de nuevo.');
+  const sum=a=>a.reduce((s,v)=>s+v,0);
+  const per=periodo==='__acum__'?`Acumulado ${ST.meses[0]||''} – ${ST.meses[ST.meses.length-1]||''} 2026`:`${periodo} 2026`;
+  const doc=new jspdf.jsPDF({unit:'mm',format:'a4'});
+  eerrPdfRegistrarFuentes(doc);
+  const logoPng=await eerrLogoPng();
+  datos.forEach(({area,modeloResumen,modeloApertura},i)=>{
+    if(i>0) doc.addPage();
+    const tipoArea=modeloResumen.staff?'Área de staff':'Área comercial';
+    // Hoja 1: EERR Consolidado, igual que siempre.
+    const y=eerrPdfHeader(doc,area,`Estado de Resultados · ${tipoArea} · Resumen consolidado`,per,logoPng);
+    const ingTot=modeloResumen.staff?null:sum(modeloResumen.ingresos);
+    const egrTot=modeloResumen.staff?sum(modeloResumen.totalEgresos):null;
+    eerrPdfTablaResumen(doc,y,modeloResumen,ingTot,egrTot);
+    let pie=modeloResumen.staff
+      ?'Montos en USD. Egresos según la asignación de gastos indirectos por área de staff del Centro de Costos.'
+      :'Montos en USD. Gastos indirectos e impuestos según la asignación por área del Centro de Costos.';
+    if(area==='Banca Privada'){
+      const mesCapN=periodo==='__acum__'?'__consolidado__':periodo;
+      const capn=getCapNAgg(mesCapN);
+      const yCapN=doc.lastAutoTable.finalY+10;
+      doc.setFont('DMSans','bold');doc.setFontSize(9);doc.setTextColor(...EERR_PDF_BORDEAUX);
+      doc.text('Capital N',EERR_PDF_M,yCapN);
+      doc.setDrawColor(217,211,203);doc.setLineWidth(0.3);
+      doc.line(EERR_PDF_M,yCapN+2,EERR_PDF_W-EERR_PDF_M,yCapN+2);
+      const modeloCapN={lineas:[
+        {tipo:'linea',label:'Facturación',vals:[capn.ingresos],gasto:false},
+        {tipo:'total',label:'GASTOS',vals:[capn.egresos],gasto:true},
+        {tipo:'resultado',label:'RESULTADO NETO',vals:[capn.resultado],final:true},
+      ],staff:false};
+      eerrPdfTablaResumen(doc,yCapN+6,modeloCapN,capn.ingresos,null);
+      pie+=' Capital N es una línea de negocio aparte de Banca Privada.';
+    }
+    eerrPdfFooter(doc,pie);
+    // Hoja 2: el pequeño desglose (apertura breve) -- directos propios
+    // con descripción, indirectos agregados sin desglose.
+    doc.addPage();
+    const y2=eerrPdfHeader(doc,area,`Estado de Resultados · ${tipoArea} · Apertura de gastos`,per,logoPng);
+    const modeloGastos=soloGastosDe(modeloApertura);
+    const ingTot2=modeloApertura.staff?null:sum(modeloApertura.ingresos);
+    const egrTot2=modeloApertura.staff?sum(modeloApertura.totalEgresos):null;
+    eerrPdfTablaResumen(doc,y2,modeloGastos,ingTot2,egrTot2);
+    eerrPdfFooter(doc,modeloApertura.staff
+      ?'Montos en USD. Gastos directos de la propia área, con descripción breve de cada cuenta.'
+      :'Montos en USD. Gastos directos propios con descripción breve; gastos indirectos según la asignación por área del Centro de Costos, sin desglose.');
+  });
+  const blob=doc.output('blob');
+  const url=URL.createObjectURL(blob);
+  w.location.href=url;
+}
+
 async function imprimirEERRResumenClick(btn,areas){
   const msg=document.getElementById('eerr-print-msg');
   const original=btn.innerHTML;
