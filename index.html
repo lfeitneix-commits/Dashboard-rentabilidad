@@ -2707,6 +2707,45 @@ async function cargarProveedoresPorPrefijo(patron,mesF){
 // "Viajes"/"Sueldos y CS": nada a nivel de persona de Neix en esta
 // tabla).
 const EXCLUIR_PROVEEDOR_PERSONAL={'Honorarios Profesionales':[/linares\s*facundo/i]};
+// "Gastos Corresp. Ext. u$s" son movimientos bancarios (créditos/débitos/
+// intereses de corresponsalía), no compras a un proveedor -- el concepto
+// no trae "COMPRAS/PAGOS X 123-45" (formato que lee proveedorCanonicoChatIA),
+// trae "CREDITOS/DEBITOS TC: 1540 <descripción real>". Agrupar con el keyFn
+// default dejaba "CREDITOS"/"DEBITOS" pegado adelante de la descripción,
+// mostrando eso como si fuera el "proveedor" -- acá se saca ese prefijo y el
+// ticket "TC: NNNN"/"Cte./Cpte. NNNN", y se agrupa por la descripción real
+// que queda (ej. "GS CONV SEPT", "wire funds fee").
+function descripcionMovimientoBancario(concepto){
+  let s=String(concepto||'');
+  s=s.replace(/^(creditos|debitos)\s*/i,'');
+  s=s.replace(/\bTC:\s*\d+\s*/i,'');
+  // Sin \b antes de "Cte."/"Cpte.": el código de comprobante suele venir
+  // pegado sin espacio a la palabra anterior (ej. "SEPTTransf. Cte.999104",
+  // "JUNIOCte.999104") -- el punto después de la abreviatura ya alcanza
+  // para no confundirlo con una palabra real (ninguna empieza "cte"/"cpte").
+  s=s.replace(/(cte\.?|cpte\.?)\s*\d+/gi,'');
+  s=s.replace(/\btransf\.?\s*/gi,'');
+  s=s.trim();
+  // El concepto suele traer la misma descripción dos veces seguidas (ej.
+  // "GS CONV SEPT GS CONV SEPT", a veces con variantes menores de
+  // puntuación/abreviatura) -- probablemente dos campos distintos del
+  // sistema de origen con el mismo contenido. Se compara por bloques de
+  // palabras crecientes y, si el primer bloque se repite (exacto o como
+  // prefijo) en el bloque siguiente de igual tamaño, se deja solo una copia.
+  const palabras=s.split(/\s+/).filter(Boolean);
+  const normPalabra=w=>w.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+  for(let i=1;i<=Math.floor(palabras.length/2);i++){
+    const a=palabras.slice(0,i).map(normPalabra).join('');
+    const b=palabras.slice(i,2*i).map(normPalabra).join('');
+    if(a&&b&&(a===b||a.startsWith(b)||b.startsWith(a))){
+      s=palabras.slice(0,i).join(' ');
+      break;
+    }
+  }
+  s=s.toUpperCase();
+  return s||'Movimiento sin descripción';
+}
+const CUENTA_KEYFN_DESCRIPCION=new Set(['Gastos Corresp. Ext. u$s']);
 // Total oficial de una cuenta (todas las áreas comerciales sumadas),
 // para la salvaguarda de notaIndirectaDesdeMayor. En Consolidado, suma
 // la fila de CADA mes por separado (ST.mesData) en vez de usar
@@ -2740,7 +2779,8 @@ function notaIndirectaDesdeMayor(nom,mesF){
     const nomLedger=ALIAS_CUENTA_LEDGER_NOTA[nom]||nom;
     const multiPatron=CUENTA_MULTI_LEDGER[nom];
     ST.childNotaPending.add(key);
-    const fetchFilas=multiPatron?cargarProveedoresPorPrefijo(multiPatron,mesF):cargarProveedoresStaff(nomLedger,mesF,null,areaStaffDeCuentaHija(nom));
+    const keyFn=CUENTA_KEYFN_DESCRIPCION.has(nom)?descripcionMovimientoBancario:null;
+    const fetchFilas=multiPatron?cargarProveedoresPorPrefijo(multiPatron,mesF):cargarProveedoresStaff(nomLedger,mesF,keyFn,areaStaffDeCuentaHija(nom));
     fetchFilas.then(filas=>{
       // Filtro de provisión/reversión semestral (ver CONCEPTO_PROVISION_
       // SEMESTRAL_RE) aparte, por nombre de proveedor ya resuelto -- no
@@ -2776,7 +2816,11 @@ function notaIndirectaDesdeMayor(nom,mesF){
       // semestral -- se investigó a fondo y no alcanza para explicarlo)
       // -- mostrar el desglose real que sí se encuentra, aunque ese mes
       // en particular no cierre, importa más que ocultarlo del todo.
-      const SIN_SALVAGUARDA_RECONCILIACION=new Set(['Honorarios Profesionales']);
+      // "Gastos Corresp. Ext. u$s" también queda afuera: le falta ~16,5%
+      // (seguramente movimientos posteados algún mes con un nombre de
+      // cuenta levemente distinto, igual que "Ingresos brutos"/Impuestos),
+      // pero a pedido explícito se prioriza mostrar lo que sí se encuentra.
+      const SIN_SALVAGUARDA_RECONCILIACION=new Set(['Honorarios Profesionales','Gastos Corresp. Ext. u$s']);
       const totalOficial=totalOficialDeCuentaNota(nom,mesF);
       const sumaProveedores=sinProvision.reduce((s,f)=>s+f.total,0);
       const cierra=SIN_SALVAGUARDA_RECONCILIACION.has(nom)||totalOficial==null||Math.abs(totalOficial)<1||Math.abs(totalOficial-sumaProveedores)<=Math.max(200,Math.abs(totalOficial)*0.10);
