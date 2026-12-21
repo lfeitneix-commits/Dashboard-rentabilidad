@@ -2653,24 +2653,59 @@ function areaStaffDeCuentaHija(nom){
 // la cuenta en el mayor contable (no es truncamiento, que ya resuelve
 // buscarCuentaTruncada -- acá el nombre es directamente otro, o solo
 // difiere en mayúscula/singular-plural, que esa función tampoco salva
-// por ser comparación exacta de prefijo). Vistas en vivo: "Honorarios
-// Profesionales" (hoja) es "Honorarios x Serv Diversos" en el mayor
-// contable; las 4 cuentas de Impuestos de abajo solo difieren en
-// mayúscula o singular/plural ("Ingresos brutos" vs "Ingresos Brutos",
-// etc.) -- el resto de Impuestos (IVA No Computable, Imp. Bs. Part.
-// Accionaria, Impuestos Municipales/Tasas) ya resuelve solo por
-// truncamiento, sin alias.
+// por ser comparación exacta de prefijo). Vistas en vivo: las 4 cuentas
+// de Impuestos de abajo solo difieren en mayúscula o singular/plural
+// ("Ingresos brutos" vs "Ingresos Brutos", etc.) -- el resto de
+// Impuestos (IVA No Computable, Imp. Bs. Part. Accionaria, Impuestos
+// Municipales/Tasas) ya resuelve solo por truncamiento, sin alias.
 const ALIAS_CUENTA_LEDGER_NOTA={
-  'Honorarios Profesionales':'Honorarios x Serv Diversos',
   'Ingresos brutos':'Ingresos Brutos',
   'Impuestos Ley 25413':'Impuesto Ley 25413',
   'Impuesto a los Sellos':'Impuestos a los Sellos',
   'Otros impuestos':'Otros Impuestos',
 };
-// Esa cuenta mezcla comisiones a terceros con pagos a personal propio de
-// Neix -- a pedido explícito, se muestra el desglose completo MENOS esa
-// línea puntual (mismo criterio que "Viajes"/"Sueldos y CS": nada a
-// nivel de persona de Neix en esta tabla).
+// Cuentas cuyo total en la hoja es la SUMA de varias cuentas reales del
+// mayor contable (sin una fila unificada propia) -- ej. "Honorarios
+// Profesionales" es, en el mayor contable, "Hon. Profesionales
+// Back"/"IT"/"Adm"/"RRHH"/"MKTG"/"Neix" según el mes (no existen todas
+// todos los meses). OJO: "Honorarios x Serv Diversos" NO es esta cuenta
+// -- es una cuenta totalmente distinta, confundida en una iteración
+// anterior porque "Hon." no matchea /honorari/i. Verificado contra la
+// hoja: para Octubre, sumar "Hon. Profesionales Adm"+"RRHH"+"Neix" da
+// exacto el mismo total que la fila "Honorarios Profesionales" (USD
+// 17.896,15).
+const CUENTA_MULTI_LEDGER={'Honorarios Profesionales':/^Hon\.?\s*Profesionales/i};
+// Para cuentas de CUENTA_MULTI_LEDGER, escanea TODAS las cuentas del mes
+// que matcheen el patrón y suma sus proveedores juntos -- a diferencia
+// de cargarProveedoresStaff (una cuenta por nombre exacto/truncado).
+// Reusa los mismos caches (ST.staffMepCache/staffLedgerCache).
+async function cargarProveedoresPorPrefijo(patron,mesF){
+  const meses=mesF==='__consolidado__'?ST.meses:[mesF];
+  const porProveedor={};
+  await Promise.all(meses.map(async m=>{
+    if(!(m in ST.staffMepCache)) ST.staffMepCache[m]=mepDeChatIA(m);
+    const mep=await ST.staffMepCache[m];
+    if(mep==null) return;
+    if(!ST.staffLedgerCache[m]) ST.staffLedgerCache[m]=mayorContableChatIA(m,mep);
+    const ledger=await ST.staffLedgerCache[m];
+    Object.keys(ledger).filter(k=>patron.test(k)).forEach(cuenta=>{
+      (ledger[cuenta]||[]).forEach(mv=>{
+        if(!mv.montoUSD) return;
+        const prov=mv.nombreManual||proveedorCanonicoChatIA(mv.concepto);
+        porProveedor[prov]=(porProveedor[prov]||0)+mv.montoUSD;
+      });
+    });
+  }));
+  return Object.entries(porProveedor)
+    .map(([proveedor,total])=>({proveedor,total}))
+    .filter(f=>Math.abs(f.total)>0.5)
+    .sort((a,b)=>Math.abs(b.total)-Math.abs(a.total));
+}
+// Esa cuenta mezcla comisiones/honorarios a terceros con pagos a
+// personal propio de Neix -- a pedido explícito, se muestra el
+// desglose completo MENOS esa línea puntual (mismo criterio que
+// "Viajes"/"Sueldos y CS": nada a nivel de persona de Neix en esta
+// tabla).
 const EXCLUIR_PROVEEDOR_PERSONAL={'Honorarios Profesionales':[/linares\s*facundo/i]};
 function notaIndirectaDesdeMayor(nom,mesF){
   const key=nom+'||'+mesF;
@@ -2678,8 +2713,10 @@ function notaIndirectaDesdeMayor(nom,mesF){
   if(cached!==undefined) return cached;
   if(!ST.childNotaPending.has(key)){
     const nomLedger=ALIAS_CUENTA_LEDGER_NOTA[nom]||nom;
+    const multiPatron=CUENTA_MULTI_LEDGER[nom];
     ST.childNotaPending.add(key);
-    cargarProveedoresStaff(nomLedger,mesF,null,areaStaffDeCuentaHija(nom)).then(filas=>{
+    const fetchFilas=multiPatron?cargarProveedoresPorPrefijo(multiPatron,mesF):cargarProveedoresStaff(nomLedger,mesF,null,areaStaffDeCuentaHija(nom));
+    fetchFilas.then(filas=>{
       // Filtro de provisión/reversión semestral (ver CONCEPTO_PROVISION_
       // SEMESTRAL_RE) aparte, por nombre de proveedor ya resuelto -- no
       // alcanza con pasarle el área a cargarProveedoresStaff (ese filtro
