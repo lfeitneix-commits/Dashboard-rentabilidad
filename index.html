@@ -2493,13 +2493,23 @@ function buildDetalleTable(mesF,tipoF,areaF,searchQ){
       </tr>`;
     } else if(row._child){
       const childVisible=ST.expandedRows.has(row._parentId);
-      // No incluir secClass/subClass para que toggleSection no los muestre directamente
+      // Un gasto INDIRECTO "hijo" (ej. "Suscripciones Back") es, en el
+      // fondo, la cuenta PROPIA de esa área de staff -- el mismo mayor
+      // contable que ya alimenta "Áreas de Staff" tiene, ahí, el
+      // desglose real por proveedor (a diferencia del monto por área
+      // COMERCIAL de esta tabla, que es un prorrateo, sin proveedores
+      // propios). A pedido explícito, sin desplegable: si el glosario no
+      // tiene nada cargado para esta cuenta puntual, se completa sola en
+      // la columna de Notas con ese desglose (notaIndirectaDesdeMayor) --
+      // mismo patrón ya usado para totalLedgerStaff (cache + "…" mientras
+      // resuelve + re-render cuando termina).
+      const notaChild=(row._tipo==='ind'&&!notaMostrar)?notaIndirectaDesdeMayor(row._nom,mesF):notaMostrar;
       html+=`<tr class="row-child row-subchild ${childVisible?'':' hidden'}" data-parentid="${row._parentId}" style="${isMuted?'color:#9A8E7D;font-style:italic':''}">
         ${showNumCol?`<td style="font-family:'DM Mono',monospace;font-size:10px;color:var(--muted)">${row._num||''}</td>`:''}
         <td class="indent">${row._nom}${searchMode&&row._tipo?` <span style="font-size:9px;font-weight:500;color:var(--muted);font-family:'DM Mono',monospace;opacity:.8">${row._tipo==='dir'?'· directo':row._tipo==='ind'?'· indirecto':''}</span>`:''}</td>
         ${vals.map(v=>`<td class="r">${v?fmtD(v):'—'}</td>`).join('')}
         <td class="r">${tot?fmtD(tot):'—'}</td>
-        ${notesCol?notaCellHTML(notaMostrar):''}
+        ${notesCol?notaCellHTML(notaChild):''}
       </tr>`;
     } else {
       html+=`<tr class="row-parent ${secClass} ${subClass}"${hiddenStyle}>
@@ -2607,6 +2617,55 @@ function toggleSubsection(subId,rowEl){
   document.querySelectorAll(`.sub-child-${subId}`).forEach(r=>{
     r.style.display=isOpen?'':'none';
   });
+}
+// Nota automática (SIN desplegable, a pedido explícito) para una cuenta
+// INDIRECTA "hija" (ej. "Suscripciones Back", "Serv. Contratados Back")
+// en Detalle de cuentas, cuando el glosario "Aclaración de cuentas" no
+// tiene nada cargado para ella: el monto por área COMERCIAL que ya se ve
+// en esta tabla es un prorrateo (Centro de Costos), sin proveedores
+// propios por área comercial, pero la cuenta de ORIGEN (de la área de
+// staff que generó el gasto) sí tiene desglose real en el mayor contable
+// -- mismo mecanismo que "Áreas de Staff" (cargarProveedoresStaff/
+// etiquetaConDetalle). Mismo patrón cache+pending que totalLedgerStaff:
+// undefined mientras el fetch está en vuelo (se pinta "…"), y cuando
+// resuelve se guarda en cache y se repinta #det-wrap solo (debounced).
+function notaIndirectaDesdeMayor(nom,mesF){
+  const key=nom+'||'+mesF;
+  const cached=ST.childNotaCache[key];
+  if(cached!==undefined) return cached;
+  if(!ST.childNotaPending.has(key)){
+    ST.childNotaPending.add(key);
+    cargarProveedoresStaff(nom,mesF,null,null).then(filas=>{
+      ST.childNotaCache[key]=filas.length?filas.map(f=>etiquetaConDetalle(f)).join(', '):'';
+      ST.childNotaPending.delete(key);
+      solicitarRerenderDetWrap();
+    }).catch(()=>{
+      ST.childNotaCache[key]='';
+      ST.childNotaPending.delete(key);
+      solicitarRerenderDetWrap();
+    });
+  }
+  return '…';
+}
+// Mismo patrón que clearDetSearch (reconstruye #det-wrap con el filtro
+// actual), pero juntando varias resoluciones casi simultáneas en una
+// sola re-renderización (ver solicitarRerenderGastosAreaWrap: sin esto,
+// cada cuenta indirecta que resuelve su nota dispara su propio rebuild
+// completo de la tabla).
+let _rerenderDetWrapTimer=null;
+function solicitarRerenderDetWrap(){
+  if(_rerenderDetWrapTimer) clearTimeout(_rerenderDetWrapTimer);
+  _rerenderDetWrapTimer=setTimeout(()=>{
+    _rerenderDetWrapTimer=null;
+    const wrap=document.getElementById('det-wrap');
+    if(!wrap) return;
+    const consBtn=document.getElementById('cons-btn');
+    const mes=(consBtn&&consBtn.classList.contains('active'))?'__consolidado__':(ST.currentMes||ST.meses[0]);
+    const tipoEl=document.getElementById('det-tipo');
+    const areaEl=document.getElementById('det-area');
+    const searchEl=document.getElementById('det-search');
+    applyDetalleTable(mes,tipoEl?tipoEl.value:'Todos los tipos',areaEl?areaEl.value:'Todas las áreas',searchEl?searchEl.value:'');
+  },200);
 }
 
 // Índices de mes (0-based) dentro de ST.clasifRubros.meses -- todo el mes en
@@ -5735,7 +5794,7 @@ function drawCharts(tab){
 }
 
 // ── STATE & NAV ──────────────────────────────────────────────────
-const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffCodigoPorCuenta:{},staffExpanded:new Set(),staffRubroCache:{},staffHardwareFallbackCache:{},staffHardwareFallbackPending:new Set(),staffDesgloseFallbackCache:{},staffDesgloseFallbackPending:new Set(),expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
+const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffCodigoPorCuenta:{},staffExpanded:new Set(),staffRubroCache:{},staffHardwareFallbackCache:{},staffHardwareFallbackPending:new Set(),staffDesgloseFallbackCache:{},staffDesgloseFallbackPending:new Set(),expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),childNotaCache:{},childNotaPending:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
 
 // Oculta del menú lateral las pestañas que no estén en `permitidas`.
 // El rol 'full' nunca llama a esto (ve todo, sin filtrar).
