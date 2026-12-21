@@ -2650,10 +2650,27 @@ function notaIndirectaDesdeMayor(nom,mesF){
   if(!ST.childNotaPending.has(key)){
     ST.childNotaPending.add(key);
     cargarProveedoresStaff(nom,mesF,null,areaStaffDeCuentaHija(nom)).then(filas=>{
+      // Filtro de provisión/reversión semestral (ver CONCEPTO_PROVISION_
+      // SEMESTRAL_RE) aparte, por nombre de proveedor ya resuelto -- no
+      // alcanza con pasarle el área a cargarProveedoresStaff (ese filtro
+      // ahí adentro solo corre si areaEsperada es una de STAFF_AREAS_
+      // TODAS), porque cuentas como "Serv. Contratados BC" (Banca
+      // Corporativa, área de NEGOCIO, no de staff) también son
+      // indirectas pero no tienen un área de staff real para pasarle --
+      // pasarle una inventada arriesgaría romper buscarCuentaTruncada
+      // (también usa areaEsperada para desambiguar nombres truncados).
+      // Más permisivo que CONCEPTO_PROVISION_SEMESTRAL_RE: alguna cuenta
+      // (ej. "Serv. Contratados BC" en Enero) trae la palabra con mojibake
+      // irrecuperable (el caracter de reemplazo \uFFFD en vez de la 'ó'
+      // real -- no es un mojibake reparable por repairMojibake, la
+      // información ya se perdió antes), así que acá se acepta cualquier
+      // caracter en esa posición, no solo 'o'/'ó'.
+      const esProvisionSemestral=nombre=>/provisi.n[\s\S]*semestral|reversi.n[\s\S]*provisi.n/i.test(nombre||'');
+      const sinProvision=filas.filter(f=>!esProvisionSemestral(f.proveedor));
       // Solo el nombre del proveedor, sin el detalle entre paréntesis
       // (a pedido explícito) -- a diferencia de etiquetaConDetalle, que
       // sí lo agrega (usado en "Áreas de Staff").
-      ST.childNotaCache[key]=filas.length?filas.map(f=>f.proveedor).join(', '):'';
+      ST.childNotaCache[key]=sinProvision.length?sinProvision.map(f=>f.proveedor).join(', '):'';
       ST.childNotaPending.delete(key);
       solicitarRerenderDetWrap();
     }).catch(()=>{
