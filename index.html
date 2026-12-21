@@ -2643,13 +2643,23 @@ function areaStaffDeCuentaHija(nom){
   }
   return null;
 }
+// Cuentas cuyo nombre en la hoja EERR no coincide con el nombre real de
+// la cuenta en el mayor contable (no es truncamiento, que ya resuelve
+// buscarCuentaTruncada -- acá el nombre es directamente otro). Por ahora
+// vacío a propósito: "Honorarios Profesionales" (hoja) es "Honorarios x
+// Serv Diversos" en el mayor contable, pero esa cuenta mezcla comisiones
+// a terceros con pagos a personal propio (ej. Linares Facundo) -- a
+// pedido explícito, queda SIN nota hasta separar eso (mismo criterio que
+// "Viajes"/"Sueldos y CS": nada a nivel de persona de Neix acá).
+const ALIAS_CUENTA_LEDGER_NOTA={};
 function notaIndirectaDesdeMayor(nom,mesF){
   const key=nom+'||'+mesF;
   const cached=ST.childNotaCache[key];
   if(cached!==undefined) return cached;
   if(!ST.childNotaPending.has(key)){
+    const nomLedger=ALIAS_CUENTA_LEDGER_NOTA[nom]||nom;
     ST.childNotaPending.add(key);
-    cargarProveedoresStaff(nom,mesF,null,areaStaffDeCuentaHija(nom)).then(filas=>{
+    cargarProveedoresStaff(nomLedger,mesF,null,areaStaffDeCuentaHija(nom)).then(filas=>{
       // Filtro de provisión/reversión semestral (ver CONCEPTO_PROVISION_
       // SEMESTRAL_RE) aparte, por nombre de proveedor ya resuelto -- no
       // alcanza con pasarle el área a cargarProveedoresStaff (ese filtro
