@@ -2707,6 +2707,31 @@ async function cargarProveedoresPorPrefijo(patron,mesF){
 // "Viajes"/"Sueldos y CS": nada a nivel de persona de Neix en esta
 // tabla).
 const EXCLUIR_PROVEEDOR_PERSONAL={'Honorarios Profesionales':[/linares\s*facundo/i]};
+// Total oficial de una cuenta (todas las áreas comerciales sumadas),
+// para la salvaguarda de notaIndirectaDesdeMayor. En Consolidado, suma
+// la fila de CADA mes por separado (ST.mesData) en vez de usar
+// getConsolidadoDetalle() -- esa función une filas entre meses por
+// nombre+número exacto, y ya encontramos casos (ver fix de "Movilidad y
+// viajes"/"Egresos varios" en el Sheet) donde una diferencia de
+// mayúscula en un solo mes hace que esa fila quede afuera del merge,
+// subestimando el total "oficial" de esta salvaguarda -- lo que
+// rechazaba de más un desglose real y correcto por "no cerrar" contra
+// una referencia que en realidad estaba mal.
+function totalOficialDeCuentaNota(nom,mesF){
+  if(mesF==='__consolidado__'){
+    let total=0,encontrada=false;
+    ST.meses.forEach(m=>{
+      const dm=ST.mesData[m];
+      const row=dm&&dm.annotated.find(r=>r._nom&&r._nom.trim()===nom);
+      if(row){encontrada=true;total+=AREAS.reduce((s,a)=>s+getAreaVal(row,a),0);}
+    });
+    return encontrada?total:null;
+  }
+  const d=ST.mesData[mesF];
+  if(!d) return null;
+  const row=d.annotated.find(r=>r._nom&&r._nom.trim()===nom);
+  return row?AREAS.reduce((s,a)=>s+getAreaVal(row,a),0):null;
+}
 function notaIndirectaDesdeMayor(nom,mesF){
   const key=nom+'||'+mesF;
   const cached=ST.childNotaCache[key];
@@ -2735,10 +2760,24 @@ function notaIndirectaDesdeMayor(nom,mesF){
       const esProvisionSemestral=nombre=>/provisi.n[\s\S]*semestral|reversi.n[\s\S]*provisi.n/i.test(nombre||'');
       const excluirPersonal=EXCLUIR_PROVEEDOR_PERSONAL[nom]||[];
       const sinProvision=filas.filter(f=>!esProvisionSemestral(f.proveedor)&&!excluirPersonal.some(re=>re.test(f.proveedor||'')));
+      // Salvaguarda (a raíz de lo encontrado con Honorarios Profesionales
+      // e Impuestos: varias cuentas se postean bajo nombres distintos
+      // según el mes, o se reparten en más cuentas de las que el alias/
+      // patrón encuentra) -- si la suma de lo encontrado no cierra
+      // razonablemente contra el total oficial de la fila, mejor no
+      // mostrar nada que mostrar un desglose incompleto que parezca
+      // completo. Tolerancia: 10% del total o USD 200, lo que sea mayor
+      // -- separa un desfasaje chico normal (ej. Suscripciones IT,
+      // Honorarios por Servicios: 2-5%, ya verificado en vivo que es
+      // aceptable) de un hueco real grande (ej. Ingresos brutos/IVA No
+      // Computable: 40-99% del total sin encontrar).
+      const totalOficial=totalOficialDeCuentaNota(nom,mesF);
+      const sumaProveedores=sinProvision.reduce((s,f)=>s+f.total,0);
+      const cierra=totalOficial==null||Math.abs(totalOficial)<1||Math.abs(totalOficial-sumaProveedores)<=Math.max(200,Math.abs(totalOficial)*0.10);
       // Solo el nombre del proveedor, sin el detalle entre paréntesis
       // (a pedido explícito) -- a diferencia de etiquetaConDetalle, que
       // sí lo agrega (usado en "Áreas de Staff").
-      ST.childNotaCache[key]=sinProvision.length?sinProvision.map(f=>f.proveedor).join(', '):'';
+      ST.childNotaCache[key]=(cierra&&sinProvision.length)?sinProvision.map(f=>f.proveedor).join(', '):'';
       ST.childNotaPending.delete(key);
       solicitarRerenderDetWrap();
     }).catch(()=>{
