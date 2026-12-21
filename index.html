@@ -2340,6 +2340,12 @@ function buildDetalleTable(mesF,tipoF,areaF,searchQ){
     const tot=vals.reduce((s,v)=>s+v,0);
     const isMuted=row._muted||/ya\s+descontado|incluido\s+fac\.?\s*mesa/i.test(getConsNote(row)||row._allNotes||row._note||'');
     const notaMostrar=notaLiderSegura(row,rows,isConsolidado,mesF);
+    // Mismo fallback a mayor contable que las cuentas indirectas "hijas"
+    // (ver notaIndirectaDesdeMayor) -- las cuentas de Impuestos son
+    // _tipo==='ind' pero no _child, así que no pasan por esa rama; en
+    // Consolidado notaLiderSegura siempre da vacío para _tipo==='ind'
+    // (regla aparte, ver esa función), así que acá se completa sola.
+    const notaChild=(row._tipo==='ind'&&!notaMostrar)?notaIndirectaDesdeMayor(row._nom,mesF):notaMostrar;
     const impOpen=ST.expandedSubs.has(IMPUESTOS_SECID);
     const stylePieces=[];
     if(!impOpen) stylePieces.push('display:none');
@@ -2349,7 +2355,7 @@ function buildDetalleTable(mesF,tipoF,areaF,searchQ){
       <td class="indent">${row._nom}</td>
       ${vals.map(v=>`<td class="r">${v?fmtD(v):'—'}</td>`).join('')}
       <td class="r">${tot?fmtD(tot):'—'}</td>
-      ${notesCol?notaCellHTML(notaMostrar):''}
+      ${notesCol?notaCellHTML(notaChild):''}
     </tr>`;
   }
 
@@ -2645,10 +2651,22 @@ function areaStaffDeCuentaHija(nom){
 }
 // Cuentas cuyo nombre en la hoja EERR no coincide con el nombre real de
 // la cuenta en el mayor contable (no es truncamiento, que ya resuelve
-// buscarCuentaTruncada -- acá el nombre es directamente otro). Vista en
-// vivo: "Honorarios Profesionales" (hoja) es "Honorarios x Serv
-// Diversos" en el mayor contable.
-const ALIAS_CUENTA_LEDGER_NOTA={'Honorarios Profesionales':'Honorarios x Serv Diversos'};
+// buscarCuentaTruncada -- acá el nombre es directamente otro, o solo
+// difiere en mayúscula/singular-plural, que esa función tampoco salva
+// por ser comparación exacta de prefijo). Vistas en vivo: "Honorarios
+// Profesionales" (hoja) es "Honorarios x Serv Diversos" en el mayor
+// contable; las 4 cuentas de Impuestos de abajo solo difieren en
+// mayúscula o singular/plural ("Ingresos brutos" vs "Ingresos Brutos",
+// etc.) -- el resto de Impuestos (IVA No Computable, Imp. Bs. Part.
+// Accionaria, Impuestos Municipales/Tasas) ya resuelve solo por
+// truncamiento, sin alias.
+const ALIAS_CUENTA_LEDGER_NOTA={
+  'Honorarios Profesionales':'Honorarios x Serv Diversos',
+  'Ingresos brutos':'Ingresos Brutos',
+  'Impuestos Ley 25413':'Impuesto Ley 25413',
+  'Impuesto a los Sellos':'Impuestos a los Sellos',
+  'Otros impuestos':'Otros Impuestos',
+};
 // Esa cuenta mezcla comisiones a terceros con pagos a personal propio de
 // Neix -- a pedido explícito, se muestra el desglose completo MENOS esa
 // línea puntual (mismo criterio que "Viajes"/"Sueldos y CS": nada a
