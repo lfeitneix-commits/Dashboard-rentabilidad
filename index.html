@@ -2645,13 +2645,15 @@ function areaStaffDeCuentaHija(nom){
 }
 // Cuentas cuyo nombre en la hoja EERR no coincide con el nombre real de
 // la cuenta en el mayor contable (no es truncamiento, que ya resuelve
-// buscarCuentaTruncada -- acá el nombre es directamente otro). Por ahora
-// vacío a propósito: "Honorarios Profesionales" (hoja) es "Honorarios x
-// Serv Diversos" en el mayor contable, pero esa cuenta mezcla comisiones
-// a terceros con pagos a personal propio (ej. Linares Facundo) -- a
-// pedido explícito, queda SIN nota hasta separar eso (mismo criterio que
-// "Viajes"/"Sueldos y CS": nada a nivel de persona de Neix acá).
-const ALIAS_CUENTA_LEDGER_NOTA={};
+// buscarCuentaTruncada -- acá el nombre es directamente otro). Vista en
+// vivo: "Honorarios Profesionales" (hoja) es "Honorarios x Serv
+// Diversos" en el mayor contable.
+const ALIAS_CUENTA_LEDGER_NOTA={'Honorarios Profesionales':'Honorarios x Serv Diversos'};
+// Esa cuenta mezcla comisiones a terceros con pagos a personal propio de
+// Neix -- a pedido explícito, se muestra el desglose completo MENOS esa
+// línea puntual (mismo criterio que "Viajes"/"Sueldos y CS": nada a
+// nivel de persona de Neix en esta tabla).
+const EXCLUIR_PROVEEDOR_PERSONAL={'Honorarios Profesionales':[/linares\s*facundo/i]};
 function notaIndirectaDesdeMayor(nom,mesF){
   const key=nom+'||'+mesF;
   const cached=ST.childNotaCache[key];
@@ -2676,7 +2678,8 @@ function notaIndirectaDesdeMayor(nom,mesF){
       // información ya se perdió antes), así que acá se acepta cualquier
       // caracter en esa posición, no solo 'o'/'ó'.
       const esProvisionSemestral=nombre=>/provisi.n[\s\S]*semestral|reversi.n[\s\S]*provisi.n/i.test(nombre||'');
-      const sinProvision=filas.filter(f=>!esProvisionSemestral(f.proveedor));
+      const excluirPersonal=EXCLUIR_PROVEEDOR_PERSONAL[nom]||[];
+      const sinProvision=filas.filter(f=>!esProvisionSemestral(f.proveedor)&&!excluirPersonal.some(re=>re.test(f.proveedor||'')));
       // Solo el nombre del proveedor, sin el detalle entre paréntesis
       // (a pedido explícito) -- a diferencia de etiquetaConDetalle, que
       // sí lo agrega (usado en "Áreas de Staff").
