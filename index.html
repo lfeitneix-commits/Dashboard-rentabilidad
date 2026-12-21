@@ -2629,14 +2629,31 @@ function toggleSubsection(subId,rowEl){
 // etiquetaConDetalle). Mismo patrón cache+pending que totalLedgerStaff:
 // undefined mientras el fetch está en vuelo (se pinta "…"), y cuando
 // resuelve se guarda en cache y se repinta #det-wrap solo (debounced).
+// A qué área de staff pertenece una cuenta "hija" (ej. "Serv. Contratados
+// Back" -> "Back Office") -- necesario para que cargarProveedoresStaff
+// pueda excluir "Provisión Gastos Semestral"/su reversión (un asiento
+// contable de cierre, no un proveedor real: ver CONCEPTO_PROVISION_
+// SEMESTRAL_RE), que solo filtra cuando se le pasa el área de staff
+// correcta en areaEsperada.
+function areaStaffDeCuentaHija(nom){
+  for(const mapa of Object.values(STAFF_SUFIJO_HIJO)){
+    for(const [area,childName] of Object.entries(mapa)){
+      if(childName===nom) return area;
+    }
+  }
+  return null;
+}
 function notaIndirectaDesdeMayor(nom,mesF){
   const key=nom+'||'+mesF;
   const cached=ST.childNotaCache[key];
   if(cached!==undefined) return cached;
   if(!ST.childNotaPending.has(key)){
     ST.childNotaPending.add(key);
-    cargarProveedoresStaff(nom,mesF,null,null).then(filas=>{
-      ST.childNotaCache[key]=filas.length?filas.map(f=>etiquetaConDetalle(f)).join(', '):'';
+    cargarProveedoresStaff(nom,mesF,null,areaStaffDeCuentaHija(nom)).then(filas=>{
+      // Solo el nombre del proveedor, sin el detalle entre paréntesis
+      // (a pedido explícito) -- a diferencia de etiquetaConDetalle, que
+      // sí lo agrega (usado en "Áreas de Staff").
+      ST.childNotaCache[key]=filas.length?filas.map(f=>f.proveedor).join(', '):'';
       ST.childNotaPending.delete(key);
       solicitarRerenderDetWrap();
     }).catch(()=>{
