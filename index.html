@@ -8841,12 +8841,21 @@ async function iniciarSesionConMicrosoft(){
   if(btn){ btn.disabled=true; btn.style.opacity='.6'; }
   try{
     await msalListo;
-    const resp=await msalApp.loginPopup({scopes:['User.Read'],prompt:'select_account'});
+    // Sin "prompt: select_account" a propósito: con la sesión diaria (ver
+    // DASH_SESION_MS), este popup ahora se ve todos los días en vez de una
+    // sola vez -- forzar el selector de cuenta en cada login obligaba a
+    // elegir la cuenta de Microsoft a mano todos los días, aunque el
+    // navegador ya tenga una sola sesión activa (reportado en vivo). Sin
+    // ese prompt, MSAL usa la sesión SSO del navegador cuando hay una sola
+    // cuenta, y solo pregunta si hay más de una.
+    const resp=await msalApp.loginPopup({scopes:['User.Read']});
     const email=(resp.account.username||'').trim().toLowerCase();
     const cfg=DASH_ACCESO_POR_EMAIL[email];
     if(!cfg){
       mostrarErrorAuth(`La cuenta ${resp.account.username} no tiene acceso a este dashboard. Pedí que te agreguen.`);
-      try{ await msalApp.logoutPopup({account:resp.account}); }catch(e){}
+      // Local-only, igual que "Salir" (ver limpiarSesionMsalLocal) -- no
+      // hace falta un logout real contra Microsoft para esto.
+      limpiarSesionMsalLocal();
       return;
     }
     msalApp.setActiveAccount(resp.account);
