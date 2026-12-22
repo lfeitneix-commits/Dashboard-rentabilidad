@@ -7516,6 +7516,16 @@ document.getElementById('logout-btn').addEventListener('click',()=>{
   // tocar la sesión real de Microsoft -- intentarSesionGuardadaDash no
   // encuentra ninguna cuenta y queda pidiendo login de nuevo.
   limpiarSesionMsalLocal();
+  // "dashLogoutManual" marca que ESTE deslogueo fue explícito (clic en
+  // "Salir") -- sin esto, intentarSesionGuardadaDash reintenta el login
+  // silencioso (ssoSilent) apenas recarga la página, y como el navegador
+  // sigue teniendo la sesión SSO activa, te mete de vuelta solo, sin dejar
+  // ver siquiera el botón de login (reportado en vivo: "ni me deja
+  // apretar el botón, me ingresa solo"). Con la marca, el reintento
+  // automático se salta una vez; un login nuevo (clic en "Ingresar con
+  // Microsoft") la borra, así que vuelve a intentar en silencio como
+  // siempre a partir de ahí.
+  localStorage.setItem('dashLogoutManual','1');
   location.reload();
 });
 
@@ -8884,6 +8894,10 @@ async function iniciarSesionConMicrosoft(){
     msalApp.setActiveAccount(resp.account);
     localStorage.setItem('dashSessionStart',String(Date.now()));
     localStorage.setItem('dashLastEmail',email);
+    // Login explícito (este botón) -- si había un "Salir" previo marcado,
+    // ya no aplica: a partir de ahora el vencimiento diario puede volver a
+    // reintentar en silencio como siempre (ver dashLogoutManual).
+    localStorage.removeItem('dashLogoutManual');
     iniciarSesionDash(cfg,email);
   }catch(e){
     // Si la persona cerró el popup sola, no es un error real -- no hace
@@ -8905,6 +8919,10 @@ async function iniciarSesionConMicrosoft(){
   await msalListo;
   if(dashSesionVencida()){
     limpiarSesionMsalLocal();
+    // Si el deslogueo fue explícito (clic en "Salir"), respetarlo -- no
+    // reintentar solo, dejar el auth-gate esperando el click (ver
+    // dashLogoutManual en el handler de logout-btn).
+    if(localStorage.getItem('dashLogoutManual')) return;
     // Antes de resignarse a esperar el click en "Ingresar con Microsoft",
     // probar el login silencioso (ver intentarLoginSilencioso) -- si el
     // navegador todavía tiene la sesión de Microsoft activa, esto alcanza
@@ -8917,6 +8935,7 @@ async function iniciarSesionConMicrosoft(){
         msalApp.setActiveAccount(resp.account);
         localStorage.setItem('dashSessionStart',String(Date.now()));
         localStorage.setItem('dashLastEmail',email);
+        localStorage.removeItem('dashLogoutManual');
         iniciarSesionDash(cfg,email);
       }
     }
