@@ -4555,9 +4555,27 @@ function renderMatriz(){
     return`<div class="sec-hd"><div class="sec-title">Matriz de gastos</div></div>
       <div class="state"><div style="font-size:22px">⚠</div><div class="state-msg">${ST.matrizError}</div></div>`;
   }
+  const q=ST.matrizSearchQuery||'';
+  const qAttr=q.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
   return`<div class="sec-hd"><div class="sec-title">Matriz de gastos</div><div class="sec-sub">Porcentajes de distribución de costos indirectos por área</div></div>
-    ${buildMatrizTable('Distribución por sector - Gastos directos áreas de staff',MATRIZ_ROWS1,'t1',true)}
-    ${buildMatrizTable('Otros gastos y cargos comunes',MATRIZ_ROWS2,'t2',true)}`;
+    <div class="search-wrap" style="margin-bottom:12px"><svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10.5 10.5l3 3" stroke-linecap="round"/></svg><input class="search-input" id="matriz-search" type="text" placeholder="Buscar concepto o detalle…" autocomplete="off" value="${qAttr}" oninput="filterMatriz(this.value)"/><div class="search-clear" id="matriz-search-clear${q.length>0?' visible':''}" onclick="clearMatrizSearch()"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></div></div>
+    <div id="matriz-tables-wrap">${buildMatrizTablesHTML(q)}</div>`;
+}
+function buildMatrizTablesHTML(q){
+  return buildMatrizTable('Distribución por sector - Gastos directos áreas de staff',MATRIZ_ROWS1,'t1',true,q)
+    +buildMatrizTable('Otros gastos y cargos comunes',MATRIZ_ROWS2,'t2',true,q);
+}
+function filterMatriz(q){
+  ST.matrizSearchQuery=q;
+  const wrap=document.getElementById('matriz-tables-wrap');
+  if(wrap) wrap.innerHTML=buildMatrizTablesHTML(q);
+  const clr=document.getElementById('matriz-search-clear');
+  if(clr) clr.classList.toggle('visible',q.length>0);
+}
+function clearMatrizSearch(){
+  const el=document.getElementById('matriz-search');
+  if(el) el.value='';
+  filterMatriz('');
 }
 
 // ── REPORTES MENSUALES ──────────────────────────────────────────
@@ -5447,8 +5465,9 @@ async function imprimirEERRResumenClick(btn,areas){
   }
 }
 
-function buildMatrizTable(title,rowNames,tableKey,showDetalle=false){
+function buildMatrizTable(title,rowNames,tableKey,showDetalle=false,query=''){
   const data=ST.matrizData;
+  const q=normSearch(query).trim();
   // Un líder de área COMERCIAL ve solo su propia columna (no las de las
   // otras 3 áreas, ni el TOTAL -- con una sola columna visible, el total
   // sería igual a esa columna y no aporta nada, pero mostrarlo igual
@@ -5466,7 +5485,15 @@ function buildMatrizTable(title,rowNames,tableKey,showDetalle=false){
       return nom.trim().toLowerCase()===name.toLowerCase();
     });
   }
-  function renderRow(name,indent=false,groupSlug=null){
+  // Match por nombre de fila O por su columna "Detalle" (ej. buscar
+  // "headcount" encuentra todas las filas que reparten por esa regla).
+  function rowMatchesQuery(name){
+    if(!q) return true;
+    if(normSearch(name).includes(q)) return true;
+    const row=findRow(name);
+    return!!(row&&row['Detalle']&&normSearch(row['Detalle']).includes(q));
+  }
+  function renderRow(name,indent=false,groupSlug=null,forceOpen=false){
     const row=findRow(name);
     const vals=cols.map(col=>{
       if(!row)return 0;
@@ -5478,7 +5505,7 @@ function buildMatrizTable(title,rowNames,tableKey,showDetalle=false){
     // 100, mostrar 100% en vez de un "99%" que parece un error de reparto.
     const totDisplay=tot>0&&Math.abs(tot-100)<=2?100:tot;
     const labelStyle=indent?'padding-left:20px;font-size:11px;color:var(--muted)':'font-weight:500';
-    const groupAttrs=groupSlug?` data-matrizgrupo="${groupSlug}" style="display:none"`:'';
+    const groupAttrs=groupSlug?` data-matrizgrupo="${groupSlug}"${forceOpen?'':' style="display:none"'}`:'';
     return`<tr${groupAttrs}>
       <td style="${labelStyle}">${indent?'↳ ':''} ${name}</td>
       ${vals.map(v=>{
@@ -5491,14 +5518,17 @@ function buildMatrizTable(title,rowNames,tableKey,showDetalle=false){
   }
 
   // Fila padre con desplegable propio (ej. "Gastos GENERALES (Neix)") —
-  // mismos valores que renderRow, pero con ícono ▶ clickeable.
-  function renderGroupHeader(name,slug){
+  // mismos valores que renderRow, pero con ícono ▶ clickeable. Mientras se
+  // busca (forceOpen), arranca expandida para que se vean sus hijos que
+  // matchearon, sin depender del estado de abierto/cerrado que dejó el
+  // usuario antes de buscar.
+  function renderGroupHeader(name,slug,forceOpen=false){
     const row=findRow(name);
     const vals=cols.map(col=>row?parsePct(row[col]):0);
     const tot=vals.reduce((s,v)=>s+v,0);
     const totDisplay=tot>0&&Math.abs(tot-100)<=2?100:tot;
-    return`<tr onclick="toggleMatrizGrupo('${slug}',this)" style="cursor:pointer">
-      <td style="font-weight:600"><span class="matriz-grp-icon" style="display:inline-block;margin-right:5px;font-size:9px;color:var(--muted);transition:transform .15s">▶</span>${name}</td>
+    return`<tr onclick="toggleMatrizGrupo('${slug}',this)" style="cursor:pointer" class="${forceOpen?'open':''}">
+      <td style="font-weight:600"><span class="matriz-grp-icon" style="display:inline-block;margin-right:5px;font-size:9px;color:var(--muted);transition:transform .15s${forceOpen?';transform:rotate(90deg)':''}">▶</span>${name}</td>
       ${vals.map(v=>{
         const cls=v===0?'ze':v>=25?'hi':'lo';
         return`<td class="pct-cell ${cls}">${v?v.toFixed(0)+'%':'—'}</td>`;
@@ -5514,16 +5544,27 @@ function buildMatrizTable(title,rowNames,tableKey,showDetalle=false){
     <thead><tr><th>Concepto</th>${colsHdr.map(c=>`<th class="c">${c}</th>`).join('')}${showDetalle?'<th>Detalle</th>':''}</tr></thead>
     <tbody>`;
 
+  let huboFilas=false;
   rowNames.forEach(name=>{
     const children=MATRIZ_GRUPOS[name];
     if(children){
       const slug=name.replace(/[^a-zA-Z0-9]/g,'');
-      html+=renderGroupHeader(name,slug);
-      children.forEach(ch=>{html+=renderRow(ch,true,slug);});
+      const grupoMatchea=rowMatchesQuery(name);
+      const hijosQueMatchean=children.filter(ch=>grupoMatchea||rowMatchesQuery(ch));
+      if(q&&!hijosQueMatchean.length) return;
+      huboFilas=true;
+      html+=renderGroupHeader(name,slug,!!q);
+      hijosQueMatchean.forEach(ch=>{html+=renderRow(ch,true,slug,!!q);});
       return;
     }
+    if(!rowMatchesQuery(name)) return;
+    huboFilas=true;
     html+=renderRow(name,false);
   });
+  if(q&&!huboFilas){
+    const totalCols=1+cols.length+(esLiderComercial?0:1)+(showDetalle?1:0);
+    html+=`<tr><td colspan="${totalCols}" style="text-align:center;color:var(--muted);padding:16px 0;font-size:12px">Sin resultados</td></tr>`;
+  }
 
   html+=`</tbody></table></div></div>`;
   return html;
@@ -6094,7 +6135,7 @@ function drawCharts(tab){
 }
 
 // ── STATE & NAV ──────────────────────────────────────────────────
-const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffCodigoPorCuenta:{},staffExpanded:new Set(),staffRubroCache:{},staffHardwareFallbackCache:{},staffHardwareFallbackPending:new Set(),staffDesgloseFallbackCache:{},staffDesgloseFallbackPending:new Set(),expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),childNotaCache:{},childNotaPending:new Set(),ajusteLiveCache:{},ajusteLivePending:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
+const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffCodigoPorCuenta:{},staffExpanded:new Set(),staffRubroCache:{},staffHardwareFallbackCache:{},staffHardwareFallbackPending:new Set(),staffDesgloseFallbackCache:{},staffDesgloseFallbackPending:new Set(),expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),childNotaCache:{},childNotaPending:new Set(),ajusteLiveCache:{},ajusteLivePending:new Set(),matrizSearchQuery:'',consolidado:false,scrollPos:{},role:'full',area:null};
 
 // Oculta del menú lateral las pestañas que no estén en `permitidas`.
 // El rol 'full' nunca llama a esto (ve todo, sin filtrar).
@@ -7464,15 +7505,17 @@ async function loadData(){
 
 document.querySelectorAll('.nav-item').forEach(el=>el.addEventListener('click',()=>switchTab(el.dataset.tab)));
 document.getElementById('refresh-btn').addEventListener('click',loadData);
-document.getElementById('logout-btn').addEventListener('click',async()=>{
-  // Si no se borra la cuenta del cache de MSAL, el reload la encontraría
-  // de nuevo (ver intentarSesionGuardadaDash más abajo) y volvería a
-  // loguear sola -- "logout" tiene que ser un logout de verdad.
-  try{
-    await msalListo;
-    const cuenta=msalApp.getActiveAccount()||msalApp.getAllAccounts()[0];
-    if(cuenta) await msalApp.logoutPopup({account:cuenta});
-  }catch(e){}
+document.getElementById('logout-btn').addEventListener('click',()=>{
+  // Antes esto llamaba a msalApp.logoutPopup(), que no solo borra la
+  // cuenta de ACÁ -- redirige al logout real de login.microsoftonline.com,
+  // que cierra la sesión SSO del navegador entera (reportado en vivo:
+  // deslogueaba también Outlook/Teams en otras pestañas, algo que "Salir"
+  // de este dashboard nunca debería hacer). Local-only logout: se limpia
+  // el cache de MSAL directo en localStorage (mismo mecanismo que ya usa
+  // el vencimiento diario de sesión, ver limpiarSesionMsalLocal), sin
+  // tocar la sesión real de Microsoft -- intentarSesionGuardadaDash no
+  // encuentra ninguna cuenta y queda pidiendo login de nuevo.
+  limpiarSesionMsalLocal();
   location.reload();
 });
 
@@ -8712,6 +8755,26 @@ const msalApp=new msal.PublicClientApplication({
   },
   cache:{cacheLocation:'localStorage',storeAuthStateInCookie:false},
 });
+// Sesión diaria: MSAL por sí solo mantiene la cuenta logueada
+// indefinidamente en localStorage (ver intentarSesionGuardadaDash) -- a
+// pedido explícito, la sesión vence después de 24hs y hay que volver a
+// ingresar con Microsoft, aunque MSAL todavía tenga la cuenta cacheada.
+// "dashSessionStart" guarda cuándo arrancó la sesión actual (se pisa en
+// cada login interactivo exitoso, nunca en la restauración silenciosa).
+const DASH_SESION_MS=24*60*60*1000;
+function dashSesionVencida(){
+  const inicio=Number(localStorage.getItem('dashSessionStart')||0);
+  return!inicio||(Date.now()-inicio)>DASH_SESION_MS;
+}
+function limpiarSesionMsalLocal(){
+  // No hay forma silenciosa (sin popup) de pedirle a MSAL que cierre
+  // sesión -- se borra directo del localStorage, mismo lugar donde MSAL
+  // guarda su cache (cacheLocation:'localStorage' de acá arriba), para que
+  // intentarSesionGuardadaDash no encuentre ninguna cuenta y quede
+  // pidiendo login de nuevo.
+  Object.keys(localStorage).filter(k=>/^msal\./i.test(k)).forEach(k=>localStorage.removeItem(k));
+  localStorage.removeItem('dashSessionStart');
+}
 // MSAL v3 exige inicializar antes de llamar cualquier otro método (si
 // no, tira "uninitialized_public_client_application") -- se guarda la
 // promesa UNA vez así todo lo que use msalApp espera lo mismo sin
@@ -8787,6 +8850,7 @@ async function iniciarSesionConMicrosoft(){
       return;
     }
     msalApp.setActiveAccount(resp.account);
+    localStorage.setItem('dashSessionStart',String(Date.now()));
     iniciarSesionDash(cfg,email);
   }catch(e){
     // Si la persona cerró el popup sola, no es un error real -- no hace
@@ -8806,6 +8870,10 @@ async function iniciarSesionConMicrosoft(){
 // habría que loguearse de nuevo en cada visita/recarga.
 (async function intentarSesionGuardadaDash(){
   await msalListo;
+  if(dashSesionVencida()){
+    limpiarSesionMsalLocal();
+    return;
+  }
   const cuentas=msalApp.getAllAccounts();
   if(!cuentas.length) return;
   const email=(cuentas[0].username||'').trim().toLowerCase();
