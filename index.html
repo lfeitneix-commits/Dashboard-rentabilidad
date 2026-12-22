@@ -7505,16 +7505,17 @@ async function loadData(){
 
 document.querySelectorAll('.nav-item').forEach(el=>el.addEventListener('click',()=>switchTab(el.dataset.tab)));
 document.getElementById('refresh-btn').addEventListener('click',loadData);
-document.getElementById('logout-btn').addEventListener('click',async()=>{
-  // Si no se borra la cuenta del cache de MSAL, el reload la encontraría
-  // de nuevo (ver intentarSesionGuardadaDash más abajo) y volvería a
-  // loguear sola -- "logout" tiene que ser un logout de verdad.
-  try{
-    await msalListo;
-    const cuenta=msalApp.getActiveAccount()||msalApp.getAllAccounts()[0];
-    if(cuenta) await msalApp.logoutPopup({account:cuenta});
-  }catch(e){}
-  localStorage.removeItem('dashSessionStart');
+document.getElementById('logout-btn').addEventListener('click',()=>{
+  // Antes esto llamaba a msalApp.logoutPopup(), que no solo borra la
+  // cuenta de ACÁ -- redirige al logout real de login.microsoftonline.com,
+  // que cierra la sesión SSO del navegador entera (reportado en vivo:
+  // deslogueaba también Outlook/Teams en otras pestañas, algo que "Salir"
+  // de este dashboard nunca debería hacer). Local-only logout: se limpia
+  // el cache de MSAL directo en localStorage (mismo mecanismo que ya usa
+  // el vencimiento diario de sesión, ver limpiarSesionMsalLocal), sin
+  // tocar la sesión real de Microsoft -- intentarSesionGuardadaDash no
+  // encuentra ninguna cuenta y queda pidiendo login de nuevo.
+  limpiarSesionMsalLocal();
   location.reload();
 });
 
