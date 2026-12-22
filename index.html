@@ -3878,22 +3878,34 @@ function nombreMatchesQuery(nombre,query){
   return normSearch(nombre).includes(query)||normSearch(displayNombre(nombre)).includes(query);
 }
 
-// Rubros de "Gastos Fijos por proveedor/cuenta" cuyo TOTAL reconcilia
-// exacto contra el mayor contable (verificado en vivo: sumar TODAS las
-// cuentas de abajo da exactamente el total de la fila, mes a mes) -- para
-// estos, si no hay detalle cargado a mano (AJUSTES_DETALLE), se arma un
-// detalle EN VIVO en vez de dejar la celda sin clic. A diferencia de
-// AJUSTES_DETALLE (curado a mano por Contaduría, cuadra exacto con el
-// Ajuste de la hoja), esto es una ESTIMACIÓN: los montos por proveedor que
-// carga la hoja "Gastos Fijos - Proveedor x Mes" no siempre coinciden al
-// centavo con el movimiento real de ese mes puntual (confirmado: hay
-// diferencias de timing entre cuándo factura el proveedor y cuándo se
-// carga acá) -- el popup lo aclara. Otros rubros (ej. "Servicios
-// Contratados") NO están acá a propósito: probado en vivo, sumar sus
-// cuentas del mayor contable da MÁS que el total de la hoja (hay algo que
-// se resta o reclasifica que todavía no se identificó), así que armar un
-// desglose ahí mostraría movimientos que no son reales para ese rubro.
-const RUBRO_GFD_LEDGER_PATRON={'Honorarios Profesionales':/^Hon\.?\s*Profesionales/i};
+// Rubros de "Gastos Fijos por proveedor/cuenta" con un patrón de cuenta(s)
+// del mayor contable identificado -- probado en vivo, mes a mes (Enero a
+// Noviembre), comparando la suma de esas cuentas contra el TOTAL oficial
+// de la fila. La mayoría cierra exacto casi todos los meses; Junio en
+// particular sale mal en CASI TODOS los rubros (parece un tema del cierre
+// semestral, no un error de mapeo) y algún otro mes suelto también falla
+// -- por eso ajusteDetalleLive() no confía ciegamente en este patrón: para
+// cada mes puntual vuelve a chequear que la suma cierre razonablemente
+// contra el total oficial de ESE mes antes de mostrar nada (misma lógica
+// que la salvaguarda de notaIndirectaDesdeMayor). Rubros deliberadamente
+// AFUERA: "Servicios Contratados" (sumar sus cuentas da sistemáticamente
+// de más, sin un patrón estable mes a mes -- ver commit que agregó
+// Honorarios Profesionales), "Suscripciones" (ninguna combinación de
+// cuentas "Suscripciones X" se acerca al total oficial en NINGÚN mes
+// probado -- esa fila sale de otro lado, no de estas cuentas), "Sueldos y
+// CS" (es nómina, no tiene sentido como "proveedores sin nombrar") y
+// "Gastos Generales" (ya desglosa en varias cuentas reales propias, sin
+// patrón común entre ellas).
+const RUBRO_GFD_LEDGER_PATRON={
+  'Honorarios Profesionales':/^Hon\.?\s*Profesionales/i,
+  'Alquileres y Expensas':/^Alquileres\s*y\s*Expensas/i,
+  'Adicional Obra Social':/^Adicional\s*Obra\s*Social$/i,
+  'Electricidad':/^Electricidad$/i,
+  'Telefonia e Internet':/^Telefonia\s*e\s*Internet$/i,
+  'Pagina Web/Publicidad':/^Pagina\s*Web\/Publicidad$/i,
+  'Donaciones':/^Donaciones$/i,
+  'Gastos de Hardware':/^Gtos\s*Hardw\s*y\s*Comp/i,
+};
 function normFuzzyProv(s){
   return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
 }
@@ -3929,7 +3941,21 @@ function ajusteDetalleLive(rubro,year,mes){
     const d=ST.gastosFijosDetalle;
     const cuenta=d&&d.cuentas.find(c=>c.nombre===rubro);
     const nombresConocidos=cuenta?cuenta.providers.map(p=>p.nombre):[];
+    const idxMes=d?d.valCols.indexOf(mes):-1;
+    const totalOficial=cuenta&&cuenta.total&&idxMes>=0?cuenta.total.vals[idxMes]:null;
     cargarProveedoresPorPrefijo(patron,mes).then(filas=>{
+      // Salvaguarda: este patrón de cuenta(s) no cierra bien TODOS los
+      // meses (ver comentario de RUBRO_GFD_LEDGER_PATRON) -- si la suma de
+      // ESTE mes puntual no se acerca al total oficial, mejor no mostrar
+      // nada que mostrar un desglose que mezcla movimientos de otro lado.
+      const sumaTotal=filas.reduce((s,f)=>s+f.total,0);
+      const cierra=totalOficial==null||Math.abs(totalOficial)<1||Math.abs(totalOficial-sumaTotal)<=Math.max(50,Math.abs(totalOficial)*0.02);
+      if(!cierra){
+        ST.ajusteLiveCache[key]=null;
+        ST.ajusteLivePending.delete(key);
+        solicitarRerenderGfd();
+        return;
+      }
       const esProvisionSemestral=nombre=>/provisi.n[\s\S]*semestral|reversi.n[\s\S]*provisi.n/i.test(nombre||'');
       const sinNombrar=filas.filter(f=>!esProveedorYaNombrado(f.proveedor,nombresConocidos));
       const items=sinNombrar.map(f=>({concepto:f.proveedor,monto:f.total,grupo:esProvisionSemestral(f.proveedor)?'Previsión/Reversión':'Sin discriminar'}));
@@ -3937,7 +3963,7 @@ function ajusteDetalleLive(rubro,year,mes){
       ST.ajusteLivePending.delete(key);
       solicitarRerenderGfd();
     }).catch(()=>{
-      ST.ajusteLiveCache[key]={items:[],estimado:true};
+      ST.ajusteLiveCache[key]=null;
       ST.ajusteLivePending.delete(key);
       solicitarRerenderGfd();
     });
