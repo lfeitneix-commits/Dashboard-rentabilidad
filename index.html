@@ -8834,6 +8834,27 @@ function mostrarErrorAuth(msg){
   err.textContent=msg;
   err.style.display='block';
 }
+// Login silencioso (SIN ningún popup/ventana visible) contra la sesión
+// SSO que el navegador ya tenga activa (ej. la misma cuenta abierta en
+// Outlook) -- a pedido explícito: "que piense pero que no aparezca".
+// ssoSilent lo intenta por un iframe oculto; necesita algún indicio de
+// qué cuenta probar (loginHint), así que se guarda el último email que
+// entró con éxito (dashLastEmail) -- a diferencia de dashSessionStart,
+// esto NO se borra con el vencimiento diario (limpiarSesionMsalLocal),
+// solo con un logout manual real, para poder seguir ofreciendo el
+// indicio incluso después de que la sesión diaria limpió el cache de
+// MSAL. Si no hay sesión SSO activa o no hay indicio guardado, devuelve
+// null sin tirar error -- el que llama decide si recién ahí muestra un
+// popup (ver iniciarSesionConMicrosoft) o se resigna a esperar un click.
+async function intentarLoginSilencioso(){
+  const loginHint=localStorage.getItem('dashLastEmail');
+  if(!loginHint) return null;
+  try{
+    return await msalApp.ssoSilent({scopes:['User.Read'],loginHint});
+  }catch(e){
+    return null;
+  }
+}
 async function iniciarSesionConMicrosoft(){
   const btn=document.getElementById('ms-login-btn');
   const err=document.getElementById('auth-err');
@@ -8841,14 +8862,16 @@ async function iniciarSesionConMicrosoft(){
   if(btn){ btn.disabled=true; btn.style.opacity='.6'; }
   try{
     await msalListo;
-    // Sin "prompt: select_account" a propósito: con la sesión diaria (ver
-    // DASH_SESION_MS), este popup ahora se ve todos los días en vez de una
-    // sola vez -- forzar el selector de cuenta en cada login obligaba a
-    // elegir la cuenta de Microsoft a mano todos los días, aunque el
-    // navegador ya tenga una sola sesión activa (reportado en vivo). Sin
-    // ese prompt, MSAL usa la sesión SSO del navegador cuando hay una sola
-    // cuenta, y solo pregunta si hay más de una.
-    const resp=await msalApp.loginPopup({scopes:['User.Read']});
+    // Primero en silencio (sin popup); solo si eso falla se abre el popup
+    // real de Microsoft como antes. Sin "prompt: select_account" a
+    // propósito: con la sesión diaria (ver DASH_SESION_MS), este popup
+    // ahora se ve más seguido que antes -- forzar el selector de cuenta en
+    // cada login obligaba a elegir la cuenta a mano todas las veces,
+    // aunque el navegador ya tenga una sola sesión activa (reportado en
+    // vivo). Sin ese prompt, MSAL usa la sesión SSO del navegador cuando
+    // hay una sola cuenta, y solo pregunta si hay más de una.
+    let resp=await intentarLoginSilencioso();
+    if(!resp) resp=await msalApp.loginPopup({scopes:['User.Read']});
     const email=(resp.account.username||'').trim().toLowerCase();
     const cfg=DASH_ACCESO_POR_EMAIL[email];
     if(!cfg){
@@ -8860,6 +8883,7 @@ async function iniciarSesionConMicrosoft(){
     }
     msalApp.setActiveAccount(resp.account);
     localStorage.setItem('dashSessionStart',String(Date.now()));
+    localStorage.setItem('dashLastEmail',email);
     iniciarSesionDash(cfg,email);
   }catch(e){
     // Si la persona cerró el popup sola, no es un error real -- no hace
@@ -8881,6 +8905,21 @@ async function iniciarSesionConMicrosoft(){
   await msalListo;
   if(dashSesionVencida()){
     limpiarSesionMsalLocal();
+    // Antes de resignarse a esperar el click en "Ingresar con Microsoft",
+    // probar el login silencioso (ver intentarLoginSilencioso) -- si el
+    // navegador todavía tiene la sesión de Microsoft activa, esto alcanza
+    // solo con eso, sin mostrar ni el auth-gate.
+    const resp=await intentarLoginSilencioso();
+    if(resp){
+      const email=(resp.account.username||'').trim().toLowerCase();
+      const cfg=DASH_ACCESO_POR_EMAIL[email];
+      if(cfg){
+        msalApp.setActiveAccount(resp.account);
+        localStorage.setItem('dashSessionStart',String(Date.now()));
+        localStorage.setItem('dashLastEmail',email);
+        iniciarSesionDash(cfg,email);
+      }
+    }
     return;
   }
   const cuentas=msalApp.getAllAccounts();
