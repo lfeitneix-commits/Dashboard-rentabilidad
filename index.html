@@ -8872,16 +8872,20 @@ async function iniciarSesionConMicrosoft(){
   if(btn){ btn.disabled=true; btn.style.opacity='.6'; }
   try{
     await msalListo;
-    // Primero en silencio (sin popup); solo si eso falla se abre el popup
-    // real de Microsoft como antes. Sin "prompt: select_account" a
-    // propósito: con la sesión diaria (ver DASH_SESION_MS), este popup
-    // ahora se ve más seguido que antes -- forzar el selector de cuenta en
-    // cada login obligaba a elegir la cuenta a mano todas las veces,
-    // aunque el navegador ya tenga una sola sesión activa (reportado en
-    // vivo). Sin ese prompt, MSAL usa la sesión SSO del navegador cuando
-    // hay una sola cuenta, y solo pregunta si hay más de una.
-    let resp=await intentarLoginSilencioso();
-    if(!resp) resp=await msalApp.loginPopup({scopes:['User.Read']});
+    // Directo al popup, SIN probar primero el login silencioso acá -- ese
+    // intento (intentarLoginSilencioso) ya corrió solo al cargar la
+    // página (ver intentarSesionGuardadaDash); si se llegó a ver este
+    // botón es porque ya falló (o el logout fue manual). Repetirlo acá
+    // solo agregaba una espera de varios segundos sin hacer nada antes de
+    // abrir el popup -- reportado en vivo: "aprieto el botón y se queda
+    // tieso ahí". Sin "prompt: select_account" a propósito: con la sesión
+    // diaria (ver DASH_SESION_MS), este popup ahora se ve más seguido que
+    // antes -- forzar el selector de cuenta en cada login obligaba a
+    // elegir la cuenta a mano todas las veces, aunque el navegador ya
+    // tenga una sola sesión activa (reportado en vivo también). Sin ese
+    // prompt, MSAL usa la sesión SSO del navegador cuando hay una sola
+    // cuenta, y solo pregunta si hay más de una.
+    const resp=await msalApp.loginPopup({scopes:['User.Read']});
     const email=(resp.account.username||'').trim().toLowerCase();
     const cfg=DASH_ACCESO_POR_EMAIL[email];
     if(!cfg){
