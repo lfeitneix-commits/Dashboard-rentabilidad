@@ -3878,14 +3878,90 @@ function nombreMatchesQuery(nombre,query){
   return normSearch(nombre).includes(query)||normSearch(displayNombre(nombre)).includes(query);
 }
 
+// Rubros de "Gastos Fijos por proveedor/cuenta" cuyo TOTAL reconcilia
+// exacto contra el mayor contable (verificado en vivo: sumar TODAS las
+// cuentas de abajo da exactamente el total de la fila, mes a mes) -- para
+// estos, si no hay detalle cargado a mano (AJUSTES_DETALLE), se arma un
+// detalle EN VIVO en vez de dejar la celda sin clic. A diferencia de
+// AJUSTES_DETALLE (curado a mano por Contaduría, cuadra exacto con el
+// Ajuste de la hoja), esto es una ESTIMACIÓN: los montos por proveedor que
+// carga la hoja "Gastos Fijos - Proveedor x Mes" no siempre coinciden al
+// centavo con el movimiento real de ese mes puntual (confirmado: hay
+// diferencias de timing entre cuándo factura el proveedor y cuándo se
+// carga acá) -- el popup lo aclara. Otros rubros (ej. "Servicios
+// Contratados") NO están acá a propósito: probado en vivo, sumar sus
+// cuentas del mayor contable da MÁS que el total de la hoja (hay algo que
+// se resta o reclasifica que todavía no se identificó), así que armar un
+// desglose ahí mostraría movimientos que no son reales para ese rubro.
+const RUBRO_GFD_LEDGER_PATRON={'Honorarios Profesionales':/^Hon\.?\s*Profesionales/i};
+function normFuzzyProv(s){
+  return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+}
+// El nombre que trae el mayor contable suele venir truncado (ej. "GIMENEZ
+// EZEQUIE" por "Gimenez Ezequiel", "ORACLE ARGENTIN" por "Oracle
+// Argentina") -- un match por igualdad exacta nunca encuentra al
+// proveedor ya nombrado en la hoja. Se compara por prefijo (hasta 7
+// caracteres) del nombre completo Y de cada palabra suelta (para
+// nombre/apellido en otro orden), igual que buscarCuentaTruncada hace con
+// nombres de cuenta.
+function esProveedorYaNombrado(proveedorLedger,nombresConocidos){
+  const np=normFuzzyProv(proveedorLedger);
+  if(!np) return false;
+  return nombresConocidos.some(nombre=>{
+    const candidatos=[normFuzzyProv(nombre),normFuzzyProv(nombre.replace(/\(.*?\)/g,''))];
+    if(candidatos.some(c=>{
+      if(!c) return false;
+      const min=Math.min(c.length,np.length,7);
+      return min>=4&&c.slice(0,min)===np.slice(0,min);
+    })) return true;
+    const partes=nombre.replace(/\(.*?\)/g,'').trim().split(/\s+/).map(normFuzzyProv).filter(w=>w.length>3);
+    return partes.some(parte=>np.includes(parte));
+  });
+}
+function ajusteDetalleLive(rubro,year,mes){
+  const patron=RUBRO_GFD_LEDGER_PATRON[rubro];
+  if(!patron||year!=='2026'||mes==='__consolidado__') return null;
+  const key=rubro+'||'+year+'||'+mes;
+  const cached=ST.ajusteLiveCache[key];
+  if(cached!==undefined) return cached;
+  if(!ST.ajusteLivePending.has(key)){
+    ST.ajusteLivePending.add(key);
+    const d=ST.gastosFijosDetalle;
+    const cuenta=d&&d.cuentas.find(c=>c.nombre===rubro);
+    const nombresConocidos=cuenta?cuenta.providers.map(p=>p.nombre):[];
+    cargarProveedoresPorPrefijo(patron,mes).then(filas=>{
+      const esProvisionSemestral=nombre=>/provisi.n[\s\S]*semestral|reversi.n[\s\S]*provisi.n/i.test(nombre||'');
+      const sinNombrar=filas.filter(f=>!esProveedorYaNombrado(f.proveedor,nombresConocidos));
+      const items=sinNombrar.map(f=>({concepto:f.proveedor,monto:f.total,grupo:esProvisionSemestral(f.proveedor)?'Previsión/Reversión':'Sin discriminar'}));
+      ST.ajusteLiveCache[key]={items,estimado:true};
+      ST.ajusteLivePending.delete(key);
+      solicitarRerenderGfd();
+    }).catch(()=>{
+      ST.ajusteLiveCache[key]={items:[],estimado:true};
+      ST.ajusteLivePending.delete(key);
+      solicitarRerenderGfd();
+    });
+  }
+  return undefined;
+}
+let _rerenderGfdTimer=null;
+function solicitarRerenderGfd(){
+  if(_rerenderGfdTimer) clearTimeout(_rerenderGfdTimer);
+  _rerenderGfdTimer=setTimeout(()=>{
+    _rerenderGfdTimer=null;
+    const card=document.getElementById('gfd-card');
+    if(card) card.outerHTML=renderGastosFijosDetalleTable();
+  },200);
+}
 // ── Popup "¿Qué hay dentro de Sin discriminar / Ajuste?" ──
-// Si hay detalle cargado (AJUSTES_DETALLE) para ese rubro/año/mes, el monto
-// se muestra clickeable y abre un popup con los movimientos del mayor
-// contable que lo componen. Si no hay detalle, el monto se muestra igual
-// que siempre (no clickeable) -- no todos los meses/rubros tienen ajuste
-// cargado a mano todavía.
+// Si hay detalle cargado a mano (AJUSTES_DETALLE) para ese rubro/año/mes,
+// el monto se muestra clickeable y abre un popup con los movimientos del
+// mayor contable que lo componen. Si no, y el rubro tiene un mapeo
+// verificado (RUBRO_GFD_LEDGER_PATRON), se arma un detalle en vivo
+// (estimado). Si ninguna de las dos aplica, el monto se muestra igual que
+// siempre (no clickeable).
 function ajusteDetalle(rubro,year,mes){
-  return AJUSTES_DETALLE[normSearch(rubro)]?.[year]?.[mes]||null;
+  return AJUSTES_DETALLE[normSearch(rubro)]?.[year]?.[mes]||ajusteDetalleLive(rubro,year,mes)||null;
 }
 function ajusteAmountCellHTML(rubro,year,mes,v,cls){
   if(v==null) return `<td class="${cls}" style="color:var(--muted)">—</td>`;
@@ -3905,17 +3981,23 @@ function ajusteAmountCellHTML(rubro,year,mes,v,cls){
 function openAjusteModal(rubro,year,mes,cellV){
   const det=ajusteDetalle(rubro,year,mes);
   if(!det) return;
-  const rows=det.items.map(it=>`<tr>
+  const rows=det.items.length?det.items.map(it=>`<tr>
       <td>${it.concepto}</td>
       <td class="c" style="white-space:nowrap;font-size:10px;color:var(--muted)">${it.grupo||''}</td>
       <td class="r" style="font-family:'DM Mono',monospace;white-space:nowrap">${it.monto?fmtD(it.monto):'—'}</td>
-    </tr>`).join('');
+    </tr>`).join(''):`<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:16px 0">No se encontraron movimientos sin nombrar para este mes.</td></tr>`;
   // Los "excluidos" (ej. Alejandra Bazzo en Honorarios Profesionales) ya
   // se muestran en la tabla como proveedor con nombre propio (ver
   // PROVEEDOR_MANUAL_2026, que además ya resta su monto de la celda de
   // ajuste en vivo -- aplicarProveedoresManuales2026) -- acá no van ni
   // siquiera como nota, para no duplicarla.
   const sumItems=det.items.reduce((s,i)=>s+i.monto,0);
+  // Detalle ESTIMADO (ver ajusteDetalleLive): los montos por proveedor de
+  // la hoja no siempre coinciden al centavo con el mayor contable real de
+  // ese mes, así que esta suma puede no cerrar exacto contra el Ajuste de
+  // la tabla (cellV) -- se avisa en vez de ocultarlo, mismo criterio que
+  // ya usa este popup para la diferencia tabla-vs-detalle estático.
+  const avisoEstimado=det.estimado?`<div style="padding:8px 20px;background:var(--arena);font-size:11px;color:var(--grafito);flex-shrink:0">Estimado automáticamente desde el mayor contable: puede no coincidir exacto con el Ajuste de la tabla.</div>`:'';
   const html=`<div id="ajuste-modal-overlay" onclick="if(event.target===this)closeAjusteModal()" style="position:fixed;inset:0;z-index:1000;background:rgba(61,61,61,.55);display:flex;align-items:center;justify-content:center;padding:20px">
     <div style="background:var(--surface);border-radius:12px;max-width:640px;width:100%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.25)">
       <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-shrink:0">
@@ -3925,6 +4007,7 @@ function openAjusteModal(rubro,year,mes,cellV){
         </div>
         <span onclick="closeAjusteModal()" style="cursor:pointer;font-size:20px;color:var(--muted);line-height:1;padding:2px 6px">×</span>
       </div>
+      ${avisoEstimado}
       <div style="overflow-y:auto;padding:0 20px">
         <table style="width:100%">
           <thead><tr><th>Concepto</th><th class="c">Tipo</th><th class="r">Monto (USD)</th></tr></thead>
@@ -5985,7 +6068,7 @@ function drawCharts(tab){
 }
 
 // ── STATE & NAV ──────────────────────────────────────────────────
-const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffCodigoPorCuenta:{},staffExpanded:new Set(),staffRubroCache:{},staffHardwareFallbackCache:{},staffHardwareFallbackPending:new Set(),staffDesgloseFallbackCache:{},staffDesgloseFallbackPending:new Set(),expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),childNotaCache:{},childNotaPending:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
+const ST={mesData:{},meses:[],clasifData:{},clasifRubros:null,aclaracionCuentas:parseAclaracionCuentas(ACLARACION_CUENTAS_FALLBACK),currentTab:'por-mes',currentMes:null,capnData:null,capnMes:'__consolidado__',capnMesExplicit:false,quantCostoLaboral:null,quantMes:'__consolidado__',quantMesExplicit:false,quantVista:'eerr',matrizData:null,matrizCols:null,matrizError:null,gastosFijosDetalle:null,gastosFijosDetalleLoading:false,gastosFijosDetalle2025:null,gfdView:'2026',gfdExpanded:new Set(),gfdSearchQuery:'',staffLedgerCache:{},staffMepCache:{},staffCodigoPorCuenta:{},staffExpanded:new Set(),staffRubroCache:{},staffHardwareFallbackCache:{},staffHardwareFallbackPending:new Set(),staffDesgloseFallbackCache:{},staffDesgloseFallbackPending:new Set(),expandedRows:new Set(),expandedSecs:new Set(),expandedSubs:new Set(),childNotaCache:{},childNotaPending:new Set(),ajusteLiveCache:{},ajusteLivePending:new Set(),consolidado:false,scrollPos:{},role:'full',area:null};
 
 // Oculta del menú lateral las pestañas que no estén en `permitidas`.
 // El rol 'full' nunca llama a esto (ve todo, sin filtrar).
