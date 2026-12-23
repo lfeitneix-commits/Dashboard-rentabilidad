@@ -588,7 +588,17 @@ def build(data, mes_label, out_path, bullets_extra=None):
     # Contenido
     # ============================================================
     kpi_act, kpi_ant = data['kpiActual'], data['kpiAnterior']
-    fact_act, gastos_act, result_act = kpi_act['ingresos'], kpi_act['egresos'], kpi_act['resultado']
+    fact_act, result_act = kpi_act['ingresos'], kpi_act['resultado']
+    # "Gastos totales" acá tiene que ser la misma cuenta que el resto del PDF
+    # (tablas "Ratios por área"/"Gastos totales por área" más abajo) y que la
+    # fila "GASTOS TOTALES" del EERR en el dashboard: Directos + Indirectos,
+    # SIN Impuestos. kpi_act['egresos'] NO sirve para esto -- ese campo lo
+    # recalcula extract_data.js como ingresos-resultado(después de impuestos)
+    # para que el trend por área cierre con el Resultado final, así que trae
+    # los Impuestos mezclados adentro sin avisar (bug real: la portada decía
+    # un número y la suma de las tablas de abajo daba otro, la diferencia
+    # exacta eran los Impuestos del mes).
+    gastos_act = sum(data['gastosTotalesActual'].values())
     # TODOS los rubros que efectivamente subieron (deltaPct > 0), sin tope --
     # usado acá y en "Análisis del mes" para que ambos miren la misma lista;
     # si se completara con bajas solo para llegar a un número fijo
@@ -596,7 +606,8 @@ def build(data, mes_label, out_path, bullets_extra=None):
     rubros_suben = [r for r in data['rubrosVariacion'] if r['deltaPct'] > 0]
 
     if kpi_ant:
-        fact_ant, gastos_ant, result_ant = kpi_ant['ingresos'], kpi_ant['egresos'], kpi_ant['resultado']
+        fact_ant, result_ant = kpi_ant['ingresos'], kpi_ant['resultado']
+        gastos_ant = sum(data['gastosTotalesAnterior'].values())
         fact_var = pct_or_delta(fact_act, fact_ant)
         gastos_var = pct_or_delta(gastos_act, gastos_ant)
         result_var = pct_or_delta(result_act, result_ant)
