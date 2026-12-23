@@ -66,9 +66,27 @@ class MsalStub {
   getActiveAccount() { return null; }
 }
 const msalStub = { PublicClientApplication: MsalStub };
+// La sesión diaria (dashSesionVencida/intentarSesionGuardadaDash, que corre
+// sola a nivel de módulo) usa localStorage -- sin este stub, "localStorage
+// is not defined" rompe la extracción entera (ReferenceError que
+// generar-reporte.yml tragaba en silencio como "sin datos"). Alcanza con
+// un Map en memoria: esta VM es de usar y tirar, no hace falta persistir
+// nada entre corridas.
+const localStorageStub = (() => {
+  const data = new Map();
+  return {
+    getItem: k => (data.has(k) ? data.get(k) : null),
+    setItem: (k, v) => data.set(k, String(v)),
+    removeItem: k => data.delete(k),
+    clear: () => data.clear(),
+    key: i => [...data.keys()][i] ?? null,
+    get length() { return data.size; },
+  };
+})();
 
 const sandbox = {
   document: fakeDocument, window: {}, location: { reload() {} }, Chart: ChartStub, XLSX: {}, msal: msalStub,
+  localStorage: localStorageStub,
   fetch, AbortController, console, setTimeout, clearTimeout, Intl, TextDecoder, Promise, Set, Map,
   Math, JSON, Date, Object, Array, String, Number, RegExp, parseFloat, parseInt, isNaN, URLSearchParams,
 };
@@ -82,7 +100,17 @@ function extractScript(htmlPath) {
   return m[1];
 }
 
-let code = extractScript(indexPath);
+// index.html carga "reparto_manual.js" con un <script src> propio, ANTES
+// del <script> inline principal (ver PROVEEDOR_SPLIT_MANUAL) -- extractScript
+// solo toma el inline, así que sin esto la VM rompía con "PROVEEDOR_SPLIT_
+// MANUAL is not defined" apenas el script principal lo usaba (ReferenceError
+// que generar-reporte.yml tragaba en silencio como "sin datos", sin avisar
+// del error real). Se carga desde el mismo directorio que index.html, igual
+// que el <script src> relativo que usa el navegador.
+const repartoManualPath = path.join(path.dirname(indexPath), 'reparto_manual.js');
+const repartoManualCode = fs.existsSync(repartoManualPath) ? fs.readFileSync(repartoManualPath, 'utf-8') : '';
+
+let code = repartoManualCode + '\n' + extractScript(indexPath);
 // vm.runInContext no expone const/let de nivel superior como propiedades del
 // contexto (a diferencia de var/function) -- se exportan explícito al final,
 // en el mismo scope léxico, para poder usarlos después desde Node.
