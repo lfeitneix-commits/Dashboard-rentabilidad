@@ -203,15 +203,19 @@ def build_area(data, area, mes_label, out_path):
         ]))
         return cell
 
-    def info_card(label, value_str):
+    def info_card(label, value_str, width=87 * mm):
         # Mismo envoltorio visual que margen_card, pero sin semáforo
         # verde/rojo -- para ratios que no tienen un "bueno/malo" definido
         # (Costos Fijos/Fact., Sueldos/Fact., Cobertura de Fijos). Mismo
-        # criterio que info_card() del reporte consolidado.
+        # criterio que info_card() del reporte consolidado. `width` default
+        # = fila de a dos (87mm, como ya estaba); se pasa CONTENT_W/3 para
+        # una fila de a tres (ver Gastos Indirectos/Totales más abajo) --
+        # sin esto el texto se corta, la tabla interna queda más ancha que
+        # la celda que le toca en una fila de 3.
         cell = Table(
             [[Paragraph(label.upper(), styles['KpiLabel'])],
              [Paragraph(value_str, ParagraphStyle('ic', fontName='DMMono-Medium', fontSize=15, textColor=GRAFITO, alignment=TA_CENTER))]],
-            colWidths=[87 * mm],
+            colWidths=[width],
         )
         cell.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, -1), CREMA),
@@ -439,6 +443,53 @@ def build_area(data, area, mes_label, out_path):
         "entre las 4 áreas).",
         styles['NotaChica'],
     ))
+
+    # ── A pedido: sumar los gastos INDIRECTOS (prorrateados) a este
+    # reporte, sin reemplazar el "Resultado" de arriba (que sigue siendo
+    # deliberadamente solo Directos -- el área no decide el prorrateo).
+    # Se agrega como fila informativa aparte, mismo dato que ya muestra el
+    # consolidado en "Gastos Directos vs Indirectos por área"/"Margen por
+    # área", pero sola para esta área. ──
+    dirind_area = (data.get('directosIndirectosActual') or {}).get(area)
+    gastos_tot_area = (data.get('gastosTotalesActual') or {}).get(area)
+    resultado_con_ind = (data.get('resultadoPorAreaActual') or {}).get(area)
+    if dirind_area and gastos_tot_area is not None and resultado_con_ind is not None:
+        color_res_ind = VERDE if resultado_con_ind >= 0 else BORDEAUX
+        resultado_ind_cell = Table(
+            [[Paragraph("RESULTADO CON INDIRECTOS", styles['KpiLabel'])],
+             [Paragraph(usd(resultado_con_ind), ParagraphStyle('ResInd', fontName='DMMono-Medium', fontSize=15, textColor=color_res_ind, alignment=TA_CENTER))]],
+            colWidths=[CONTENT_W / 3],
+        )
+        resultado_ind_cell.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), CREMA),
+            ('BOX', (0, 0), (-1, -1), 0.75, BORDER),
+            ('LINEABOVE', (0, 0), (-1, 0), 3, color_res_ind),
+            ('TOPPADDING', (0, 0), (0, 0), 11),
+            ('BOTTOMPADDING', (-1, -1), (-1, -1), 11),
+            ('TOPPADDING', (0, 1), (0, 1), 3),
+        ]))
+        ind_row = Table(
+            [[info_card("Gastos indirectos (prorrateo)", usd(dirind_area['indirectos']), width=CONTENT_W / 3),
+              info_card("Gastos totales (Directos + Indirectos)", usd(gastos_tot_area), width=CONTENT_W / 3),
+              resultado_ind_cell]],
+            colWidths=[CONTENT_W / 3] * 3,
+        )
+        ind_row.setStyle(TableStyle([
+            ('LEFTPADDING', (0, 0), (-1, -1), 3), ('RIGHTPADDING', (0, 0), (-1, -1), 3), ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ]))
+        story.append(Spacer(1, 6))
+        story.append(ind_row)
+        story.append(Spacer(1, 3))
+        pct_ind = dirind_area['indirectos'] / gastos_tot_area * 100 if gastos_tot_area else 0
+        story.append(Paragraph(
+            f"Los gastos indirectos son el {pct_ind:.0f}% del gasto total de esta área -- es el prorrateo de la "
+            "estructura común (alquileres, sueldos de back/IT/admin, etc.), no un costo que el área decida o "
+            "controle directamente. \"Resultado con indirectos\" es el mismo número que \"Margen por área\" del "
+            "reporte consolidado para esta área: Facturación menos Gastos Directos, el prorrateo de Indirectos Y "
+            "los Impuestos del mes -- por eso difiere del \"Resultado\" de arriba, que es solo Directos (sin "
+            "indirectos ni impuestos).",
+            styles['NotaChica'],
+        ))
 
     # ── Resultado acumulado del año en curso -- mismo criterio que el
     # consolidado: suma de "resultadoDirecto" de todos los meses del trend.
