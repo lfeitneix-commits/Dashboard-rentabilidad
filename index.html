@@ -4751,10 +4751,14 @@ function generarReporteClick(){
   };
   if(btn){ btn.innerHTML='Disparando…'; btn.disabled=true; }
   fetch('/api/generar-reporte',{method:'POST'}).then(r=>{
-    if(btn)btn.disabled=false;
     if(r.ok){
-      if(btn){ btn.innerHTML='Generando, puede tardar unos minutos ⏳'; restaurar(5000); }
+      // Queda deshabilitado con este mensaje a propósito (sin restaurar):
+      // el proceso real tarda 1-2 min en GitHub Actions, y volver al texto
+      // original a los pocos segundos hacía pensar que no había pasado
+      // nada y llevaba a reintentar. Un reload trae el estado real.
+      if(btn){ btn.innerHTML='Generando, puede tardar unos minutos ⏳ (recargá la página en un rato para verlo)'; btn.disabled=true; }
     } else {
+      if(btn)btn.disabled=false;
       copiarComoFallback();
     }
   }).catch(()=>{
