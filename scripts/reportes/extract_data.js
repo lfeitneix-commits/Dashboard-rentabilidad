@@ -1119,7 +1119,10 @@ const APP = context.__APP__;
     // "...BC"/etc., ver PARENT_CHILDREN en index.html). Sumando TODAS esas
     // cuentas (Directos + Indirectos) el total reconcilia con el de
     // "Clasificación de gastos".
-    'Gastos de Hardware': { re: /^Gtos\s+Hardw\s*y\s*Comp\b/i },
+    // "despegar" excluido a pedido del usuario: un pasaje de avión
+    // (Despegar.com) quedó cargado en "Gtos Hardw y Comp Neix" en Noviembre
+    // 2026 -- es un viaje, no hardware (mismo criterio que NUBI abajo).
+    'Gastos de Hardware': { re: /^Gtos\s+Hardw\s*y\s*Comp\b/i, excluir: /despegar/i },
     // "Servicios Contratados" -- mismo reparto por área que Hardware
     // ("Serv. Contratados Mesa"/"...BC"/etc.), pero a diferencia de esa,
     // sumando todas sus cuentas el total NO reconcilia con "Clasificación
