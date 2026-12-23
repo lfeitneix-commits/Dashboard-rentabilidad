@@ -1761,8 +1761,39 @@ def build(data, mes_label, out_path, bullets_extra=None):
                     resto = ordenado[MAX_FILAS_ANEXO:]
                     resto_resumen = (len(resto), sum(p['anterior'] for p in resto), sum(p['actual'] for p in resto))
                     return ordenado[:MAX_FILAS_ANEXO], resto_resumen
-                if tipo == 'providers':
-                    detalle_list = cuentas_detalle[nombre]
+                # ── Chequeo de DIRECCIÓN antes de mostrar nada: si el único
+                # desglose disponible se mueve al revés que la cuenta real
+                # (ej. "Gastos de Hardware" subió 63% en Noviembre 2026, pero
+                # su único proveedor conocido -- Bidcom SRL -- bajó), mostrar
+                # la tabla es peor que no mostrar nada: a simple vista parece
+                # EXPLICAR la suba, cuando en realidad apunta para el otro
+                # lado. No es un caso aislado de una cuenta -- se encontraron
+                # 3 de 7 así en Noviembre 2026 (Gastos de Hardware, Honorarios
+                # Profesionales, Suscripciones), así que se chequea siempre
+                # (no solo cuando además falla la tolerancia de reconciliación
+                # de más abajo). ──
+                detalle_list = cuentas_detalle[nombre] if tipo == 'providers' else ledger_agrupado[nombre]
+                real = anexo_reales.get(nombre)
+                direccion_contraria = False
+                if real:
+                    real_ant, real_act = real
+                    sum_ant_chk = sum(p['anterior'] for p in detalle_list)
+                    sum_act_chk = sum(p['actual'] for p in detalle_list)
+                    dir_real = (real_act > real_ant) - (real_act < real_ant)
+                    dir_detalle = (sum_act_chk > sum_ant_chk) - (sum_act_chk < sum_ant_chk)
+                    direccion_contraria = dir_real != 0 and dir_detalle != 0 and dir_real != dir_detalle
+
+                if direccion_contraria:
+                    fuente_txt = anexo_reales_fuente.get(nombre, 'Top rubros')
+                    fuente_txt = fuente_txt if fuente_txt == 'el EERR general' else f'"{fuente_txt}"'
+                    story.append(Paragraph(
+                        f"No se muestra desglose acá: el único detalle disponible (proveedores/movimientos "
+                        f"conocidos) se mueve en sentido contrario a la cuenta real "
+                        f"({data['mesAnterior']} {usd(real_ant)} → {data['mesActual']} {usd(real_act)}, según "
+                        f"{fuente_txt}) -- mostrarlo daría una explicación engañosa de la variación.",
+                        ParagraphStyle('anexoWarning', fontName='DMSans-Bold', fontSize=8, textColor=BORDEAUX),
+                    ))
+                elif tipo == 'providers':
                     principales, resto_resumen = filas_a_mostrar(detalle_list)
                     rows = [[Paragraph(p['nombre'], nombre_style), num(p['anterior']), num(p['actual'])] for p in principales]
                     if resto_resumen:
@@ -1780,7 +1811,6 @@ def build(data, mes_label, out_path, bullets_extra=None):
                     # Ferra" -- ver detalleDeConcepto en extract_data.js), se
                     # agrega a continuación del nombre: a un monto grande no
                     # le alcanza con el proveedor para saber de qué se trata.
-                    detalle_list = ledger_agrupado[nombre]
                     def nombre_con_detalle(p):
                         # Paragraph, no string plano: un nombre largo (ej. un
                         # override manual de PROVEEDOR_LEDGER_MANUAL con
@@ -1821,8 +1851,9 @@ def build(data, mes_label, out_path, bullets_extra=None):
                 # cuentas por área da el total real). Tolerancia: USD 1 o 2%
                 # del real (lo que sea mayor), para no disparar por redondeo
                 # de conversión ARS→USD. ──
-                real = anexo_reales.get(nombre)
-                if real:
+                # direccion_contraria ya avisó (y no mostró tabla) más arriba
+                # -- no repetir un segundo aviso de "no reconcilia" acá.
+                if real and not direccion_contraria:
                     real_ant, real_act = real
                     sum_ant = sum(p['anterior'] for p in detalle_list)
                     sum_act = sum(p['actual'] for p in detalle_list)
