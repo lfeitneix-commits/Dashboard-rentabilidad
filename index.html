@@ -3906,6 +3906,14 @@ const RUBRO_GFD_LEDGER_PATRON={
   'Donaciones':/^Donaciones$/i,
   'Gastos de Hardware':/^Gtos\s*Hardw\s*y\s*Comp/i,
 };
+// Movimientos que cayeron en la cuenta del mayor de un rubro por un error de
+// clasificación contable (no son un gasto real de ese rubro) -- se excluyen
+// acá, antes de calcular el total/desglose en vivo. Mismo criterio que
+// EXCLUIR_PROVEEDOR_PERSONAL (notaIndirectaDesdeMayor), pero para esta
+// tabla. "Gastos de Hardware": un pasaje de avión (Despegar.com) quedó
+// cargado en "Gtos Hardw y Comp Neix" en Noviembre 2026 -- es un viaje, no
+// hardware (confirmado a pedido del usuario).
+const EXCLUIR_PROVEEDOR_RUBRO_GFD={'Gastos de Hardware':[/despegar/i]};
 function normFuzzyProv(s){
   return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
 }
@@ -3944,6 +3952,8 @@ function ajusteDetalleLive(rubro,year,mes){
     const idxMes=d?d.valCols.indexOf(mes):-1;
     const totalOficial=cuenta&&cuenta.total&&idxMes>=0?cuenta.total.vals[idxMes]:null;
     cargarProveedoresPorPrefijo(patron,mes).then(filas=>{
+      const excluirRubro=EXCLUIR_PROVEEDOR_RUBRO_GFD[rubro]||[];
+      filas=filas.filter(f=>!excluirRubro.some(re=>re.test(f.proveedor||'')));
       // Salvaguarda: este patrón de cuenta(s) no cierra bien TODOS los
       // meses (ver comentario de RUBRO_GFD_LEDGER_PATRON) -- si la suma de
       // ESTE mes puntual no se acerca al total oficial, mejor no mostrar
