@@ -18,7 +18,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python enviar_reporte.py
+      # TEMPORAL -- a pedido explícito del usuario, Enero 2027 lo dispara
+      # él a mano en vez de que salga el automático (workflow_dispatch
+      # sigue andando igual). Sacar este paso después de Enero 2027 -- no
+      # es un cambio permanente del cron, solo salta ESE mes puntual.
+      - name: No mandar el automático de Enero 2027 (lo dispara el usuario a mano)
+        id: skip_enero
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$(date -u +%Y-%m)" = "2027-01" ]; then
+            echo "saltar=si" >> "$GITHUB_OUTPUT"
+            echo "Enero 2027: salteando el envío automático -- a pedido, este mes lo dispara el usuario a mano."
+          else
+            echo "saltar=no" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.skip_enero.outputs.saltar != 'si'
+        run: python enviar_reporte.py
         env:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
